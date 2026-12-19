@@ -1,0 +1,1571 @@
+{
+  "environment": {
+    "driver_version": "cua-driver 0.76.8",
+    "os": "Darwin 27.3",
+    "machine": "Apple M5 Max"
+  },
+  "model": "pplx-decider-flash-v1.3",
+  "model_api": "systemone",
+  "runs": [
+    {
+      "task": "form-fill",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 2.25,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Ada Lovelace",
+          "probability": 0.9827
+        },
+        {
+          "action": "type",
+          "id": 2,
+          "text": "London",
+          "probability": 0.9781
+        },
+        {
+          "action": "click",
+          "id": 3,
+          "probability": 0.9922
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9263
+        }
+      ],
+      "correct": true,
+      "detail": "the form received {'name': 'Ada Lovelace', 'city': 'London'}",
+      "passed": true
+    },
+    {
+      "task": "form-fill",
+      "attempt": 2,
+      "status": "done",
+      "steps": 4,
+      "seconds": 1.85,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Ada Lovelace",
+          "probability": 0.9827
+        },
+        {
+          "action": "type",
+          "id": 2,
+          "text": "London",
+          "probability": 0.9781
+        },
+        {
+          "action": "click",
+          "id": 3,
+          "probability": 0.9922
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9263
+        }
+      ],
+      "correct": true,
+      "detail": "the form received {'name': 'Ada Lovelace', 'city': 'London'}",
+      "passed": true
+    },
+    {
+      "task": "form-fill",
+      "attempt": 3,
+      "status": "done",
+      "steps": 4,
+      "seconds": 1.83,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Ada Lovelace",
+          "probability": 0.9827
+        },
+        {
+          "action": "type",
+          "id": 2,
+          "text": "London",
+          "probability": 0.9781
+        },
+        {
+          "action": "click",
+          "id": 3,
+          "probability": 0.9922
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9263
+        }
+      ],
+      "correct": true,
+      "detail": "the form received {'name': 'Ada Lovelace', 'city': 'London'}",
+      "passed": true
+    },
+    {
+      "task": "calc-multiply",
+      "attempt": 1,
+      "status": "done",
+      "steps": 6,
+      "seconds": 3.84,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9853
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9636
+        },
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9921
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9822
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9445
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '84', expected '84'",
+      "passed": true
+    },
+    {
+      "task": "calc-multiply",
+      "attempt": 2,
+      "status": "done",
+      "steps": 6,
+      "seconds": 3.91,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9853
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9636
+        },
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9921
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9822
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9445
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '84', expected '84'",
+      "passed": true
+    },
+    {
+      "task": "calc-multiply",
+      "attempt": 3,
+      "status": "done",
+      "steps": 6,
+      "seconds": 3.96,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9853
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9636
+        },
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9921
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9822
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9445
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '84', expected '84'",
+      "passed": true
+    },
+    {
+      "task": "calc-subtract",
+      "attempt": 1,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.43,
+      "actions": [
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9818
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9862
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9883
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9934
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9855
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9041
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '54', expected '54'",
+      "passed": true
+    },
+    {
+      "task": "calc-subtract",
+      "attempt": 2,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.37,
+      "actions": [
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9818
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9862
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9883
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9934
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9855
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9041
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '54', expected '54'",
+      "passed": true
+    },
+    {
+      "task": "calc-subtract",
+      "attempt": 3,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.55,
+      "actions": [
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9818
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9862
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9883
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9934
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9855
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9041
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '54', expected '54'",
+      "passed": true
+    },
+    {
+      "task": "calc-decimal",
+      "attempt": 1,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.54,
+      "actions": [
+        {
+          "action": "click",
+          "id": 16,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 20,
+          "probability": 0.9817
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9876
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9692
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9938
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9862
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8233
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '14', expected '14'",
+      "passed": true
+    },
+    {
+      "task": "calc-decimal",
+      "attempt": 2,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.58,
+      "actions": [
+        {
+          "action": "click",
+          "id": 16,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 20,
+          "probability": 0.9817
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9876
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9692
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9938
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9862
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8233
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '14', expected '14'",
+      "passed": true
+    },
+    {
+      "task": "calc-decimal",
+      "attempt": 3,
+      "status": "done",
+      "steps": 7,
+      "seconds": 4.65,
+      "actions": [
+        {
+          "action": "click",
+          "id": 16,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 20,
+          "probability": 0.9817
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9876
+        },
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9692
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9938
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9862
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8233
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '14', expected '14'",
+      "passed": true
+    },
+    {
+      "task": "calc-chain",
+      "attempt": 1,
+      "status": "done",
+      "steps": 9,
+      "seconds": 6.06,
+      "actions": [
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9787
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9917
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9591
+        },
+        {
+          "action": "click",
+          "id": 7,
+          "probability": 0.9905
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.9382
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9928
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9772
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8935
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '41', expected '41'",
+      "passed": true
+    },
+    {
+      "task": "calc-chain",
+      "attempt": 2,
+      "status": "done",
+      "steps": 9,
+      "seconds": 5.76,
+      "actions": [
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9787
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9917
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9591
+        },
+        {
+          "action": "click",
+          "id": 7,
+          "probability": 0.9905
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.9382
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9928
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9772
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8935
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '41', expected '41'",
+      "passed": true
+    },
+    {
+      "task": "calc-chain",
+      "attempt": 3,
+      "status": "done",
+      "steps": 9,
+      "seconds": 5.89,
+      "actions": [
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9787
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9857
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9917
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9591
+        },
+        {
+          "action": "click",
+          "id": 7,
+          "probability": 0.9905
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.9382
+        },
+        {
+          "action": "click",
+          "id": 8,
+          "probability": 0.9928
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9772
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8935
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '41', expected '41'",
+      "passed": true
+    },
+    {
+      "task": "calc-long",
+      "attempt": 1,
+      "status": "done",
+      "steps": 16,
+      "seconds": 11.12,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9687
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9727
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9695
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9839
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9789
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9611
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9674
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9192
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9501
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.8962
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.8794
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.8723
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.6193
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9231
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9595
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8598
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '150', expected '150'",
+      "passed": true
+    },
+    {
+      "task": "calc-long",
+      "attempt": 2,
+      "status": "done",
+      "steps": 16,
+      "seconds": 10.99,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9687
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9727
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9695
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9839
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9789
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9611
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9674
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9192
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9501
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.8962
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.8794
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.8723
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.6193
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9231
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9595
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8598
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '150', expected '150'",
+      "passed": true
+    },
+    {
+      "task": "calc-long",
+      "attempt": 3,
+      "status": "done",
+      "steps": 16,
+      "seconds": 10.81,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9687
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9727
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9695
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.9839
+        },
+        {
+          "action": "click",
+          "id": 5,
+          "probability": 0.9789
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9611
+        },
+        {
+          "action": "click",
+          "id": 12,
+          "probability": 0.9674
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9192
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.9501
+        },
+        {
+          "action": "click",
+          "id": 10,
+          "probability": 0.8962
+        },
+        {
+          "action": "click",
+          "id": 17,
+          "probability": 0.8794
+        },
+        {
+          "action": "click",
+          "id": 14,
+          "probability": 0.8723
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.6193
+        },
+        {
+          "action": "click",
+          "id": 19,
+          "probability": 0.9231
+        },
+        {
+          "action": "click",
+          "id": 21,
+          "probability": 0.9595
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8598
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '150', expected '150'",
+      "passed": true
+    },
+    {
+      "task": "calc-sign",
+      "attempt": 1,
+      "status": "done",
+      "steps": 3,
+      "seconds": 1.84,
+      "actions": [
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9923
+        },
+        {
+          "action": "click",
+          "id": 18,
+          "probability": 0.9821
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9741
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '-7', expected '-7'",
+      "passed": true
+    },
+    {
+      "task": "calc-sign",
+      "attempt": 2,
+      "status": "done",
+      "steps": 3,
+      "seconds": 2.39,
+      "actions": [
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9923
+        },
+        {
+          "action": "click",
+          "id": 18,
+          "probability": 0.9821
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9741
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '-7', expected '-7'",
+      "passed": true
+    },
+    {
+      "task": "calc-sign",
+      "attempt": 3,
+      "status": "done",
+      "steps": 3,
+      "seconds": 1.69,
+      "actions": [
+        {
+          "action": "click",
+          "id": 6,
+          "probability": 0.9923
+        },
+        {
+          "action": "click",
+          "id": 18,
+          "probability": 0.9821
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9741
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '-7', expected '-7'",
+      "passed": true
+    },
+    {
+      "task": "calc-menu",
+      "attempt": 1,
+      "status": "done",
+      "steps": 3,
+      "seconds": 2.71,
+      "actions": [
+        {
+          "action": "click",
+          "id": 31,
+          "probability": 0.9909
+        },
+        {
+          "action": "click",
+          "id": 34,
+          "probability": 0.9979
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9387
+        }
+      ],
+      "correct": true,
+      "detail": "scientific keys are shown",
+      "passed": true
+    },
+    {
+      "task": "calc-menu",
+      "attempt": 2,
+      "status": "done",
+      "steps": 3,
+      "seconds": 2.79,
+      "actions": [
+        {
+          "action": "click",
+          "id": 31,
+          "probability": 0.9909
+        },
+        {
+          "action": "click",
+          "id": 34,
+          "probability": 0.9979
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9387
+        }
+      ],
+      "correct": true,
+      "detail": "scientific keys are shown",
+      "passed": true
+    },
+    {
+      "task": "calc-menu",
+      "attempt": 3,
+      "status": "done",
+      "steps": 3,
+      "seconds": 2.85,
+      "actions": [
+        {
+          "action": "click",
+          "id": 31,
+          "probability": 0.9909
+        },
+        {
+          "action": "click",
+          "id": 34,
+          "probability": 0.9979
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9387
+        }
+      ],
+      "correct": true,
+      "detail": "scientific keys are shown",
+      "passed": true
+    },
+    {
+      "task": "text-type",
+      "attempt": 1,
+      "status": "done",
+      "steps": 2,
+      "seconds": 0.93,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Hello from the cua agent",
+          "probability": 0.9846
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9239
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'Hello from the cua agent', expected 'Hello from the cua agent'",
+      "passed": true
+    },
+    {
+      "task": "text-type",
+      "attempt": 2,
+      "status": "done",
+      "steps": 2,
+      "seconds": 0.75,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Hello from the cua agent",
+          "probability": 0.9832
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9214
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'Hello from the cua agent', expected 'Hello from the cua agent'",
+      "passed": true
+    },
+    {
+      "task": "text-type",
+      "attempt": 3,
+      "status": "done",
+      "steps": 2,
+      "seconds": 0.83,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Hello from the cua agent",
+          "probability": 0.9843
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9231
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'Hello from the cua agent', expected 'Hello from the cua agent'",
+      "passed": true
+    },
+    {
+      "task": "text-lines",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 1.92,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "first line",
+          "probability": 0.9936
+        },
+        {
+          "action": "key",
+          "id": 1,
+          "key": "return",
+          "modifiers": [],
+          "probability": 0.971
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "second line",
+          "probability": 0.9755
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9806
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'first line\\nsecond line', expected 'first line\\nsecond line'",
+      "passed": true
+    },
+    {
+      "task": "text-lines",
+      "attempt": 2,
+      "status": "done",
+      "steps": 4,
+      "seconds": 1.91,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "first line",
+          "probability": 0.9935
+        },
+        {
+          "action": "key",
+          "id": 1,
+          "key": "return",
+          "modifiers": [],
+          "probability": 0.9726
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "second line",
+          "probability": 0.9753
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9804
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'first line\\nsecond line', expected 'first line\\nsecond line'",
+      "passed": true
+    },
+    {
+      "task": "text-lines",
+      "attempt": 3,
+      "status": "done",
+      "steps": 4,
+      "seconds": 1.86,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "first line",
+          "probability": 0.9935
+        },
+        {
+          "action": "key",
+          "id": 1,
+          "key": "return",
+          "modifiers": [],
+          "probability": 0.9719
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "second line",
+          "probability": 0.9756
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9826
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'first line\\nsecond line', expected 'first line\\nsecond line'",
+      "passed": true
+    },
+    {
+      "task": "text-compose",
+      "attempt": 1,
+      "status": "done",
+      "steps": 2,
+      "seconds": 2.09,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "probability": 0.9899,
+          "text": "The moon glowed softly through the rain."
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9471
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'The moon glowed softly through the rain.', expected one line mentioning ['moon', 'rain']",
+      "passed": true
+    },
+    {
+      "task": "text-compose",
+      "attempt": 2,
+      "status": "done",
+      "steps": 2,
+      "seconds": 1.28,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "probability": 0.9904,
+          "text": "The moon glowed softly through the rain."
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9497
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'The moon glowed softly through the rain.', expected one line mentioning ['moon', 'rain']",
+      "passed": true
+    },
+    {
+      "task": "text-compose",
+      "attempt": 3,
+      "status": "done",
+      "steps": 2,
+      "seconds": 1.3,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "probability": 0.9905,
+          "text": "The moon glowed softly through the rain."
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9472
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'The moon glowed softly through the rain.', expected one line mentioning ['moon', 'rain']",
+      "passed": true
+    },
+    {
+      "task": "text-fonts",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 3.55,
+      "actions": [
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9922
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9873
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9748
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.894
+        }
+      ],
+      "correct": true,
+      "detail": "the Fonts panel is showing",
+      "passed": true
+    },
+    {
+      "task": "text-fonts",
+      "attempt": 2,
+      "status": "done",
+      "steps": 4,
+      "seconds": 3.68,
+      "actions": [
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9916
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.987
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9742
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8997
+        }
+      ],
+      "correct": true,
+      "detail": "the Fonts panel is showing",
+      "passed": true
+    },
+    {
+      "task": "text-fonts",
+      "attempt": 3,
+      "status": "done",
+      "steps": 4,
+      "seconds": 3.54,
+      "actions": [
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9917
+        },
+        {
+          "action": "click",
+          "id": 13,
+          "probability": 0.9878
+        },
+        {
+          "action": "click",
+          "id": 15,
+          "probability": 0.9735
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.8988
+        }
+      ],
+      "correct": true,
+      "detail": "the Fonts panel is showing",
+      "passed": true
+    },
+    {
+      "task": "text-new-window",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 2.38,
+      "actions": [
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9834
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9939
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "written in the new window",
+          "probability": 0.5531
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9823
+        }
+      ],
+      "correct": true,
+      "detail": "new document 'Untitled' holds 'written in the new window', expected 'written in the new window'",
+      "passed": true
+    },
+    {
+      "task": "text-new-window",
+      "attempt": 2,
+      "status": "done",
+      "steps": 4,
+      "seconds": 2.1,
+      "actions": [
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9835
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.9939
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "written in the new window",
+          "probability": 0.5531
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9823
+        }
+      ],
+      "correct": true,
+      "detail": "new document 'Untitled' holds 'written in the new window', expected 'written in the new window'",
+      "passed": true
+    },
+    {
+      "task": "text-new-window",
+      "attempt": 3,
+      "status": "done",
+      "steps": 4,
+      "seconds": 2.07,
+      "actions": [
+        {
+          "action": "click",
+          "id": 9,
+          "probability": 0.9832
+        },
+        {
+          "action": "click",
+          "id": 11,
+          "probability": 0.994
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "written in the new window",
+          "probability": 0.5531
+        },
+        {
+          "action": "done",
+          "answer": "",
+          "probability": 0.9823
+        }
+      ],
+      "correct": true,
+      "detail": "new document 'Untitled' holds 'written in the new window', expected 'written in the new window'",
+      "passed": true
+    }
+  ]
+}

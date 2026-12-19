@@ -1,0 +1,496 @@
+{
+  "environment": {
+    "driver_version": "cua-driver 0.76.8",
+    "os": "Darwin 27.3",
+    "machine": "Apple M5 Max"
+  },
+  "model": "qwen3.8-flash-next",
+  "model_api": "responses",
+  "runs": [
+    {
+      "task": "form-fill",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 4.39,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Ada Lovelace"
+        },
+        {
+          "action": "type",
+          "id": 2,
+          "text": "London"
+        },
+        {
+          "action": "click",
+          "id": 3
+        },
+        {
+          "action": "done",
+          "answer": "Typed \"Ada Lovelace\" into the Name field, typed \"London\" into the City field, and clicked Submit."
+        }
+      ],
+      "correct": true,
+      "detail": "the form received {'name': 'Ada Lovelace', 'city': 'London'}",
+      "passed": true
+    },
+    {
+      "task": "picture-click",
+      "attempt": 1,
+      "status": "window_gone",
+      "steps": 6,
+      "seconds": 7.7,
+      "actions": [
+        {
+          "action": "wait"
+        },
+        {
+          "action": "click_at",
+          "x": 100.6,
+          "y": 370.4
+        },
+        {
+          "action": "wait"
+        },
+        {
+          "action": "click_at",
+          "x": 665.9,
+          "y": 245.8
+        },
+        {
+          "action": "wait"
+        },
+        {
+          "action": "click_at",
+          "x": 289.5,
+          "y": 120.2
+        }
+      ],
+      "correct": true,
+      "detail": "3 targets hit, 0 clicks elsewhere, expected 3 and 0",
+      "passed": true
+    },
+    {
+      "task": "calc-multiply",
+      "attempt": 1,
+      "status": "done",
+      "steps": 6,
+      "seconds": 7.26,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14
+        },
+        {
+          "action": "click",
+          "id": 15
+        },
+        {
+          "action": "click",
+          "id": 9
+        },
+        {
+          "action": "click",
+          "id": 6
+        },
+        {
+          "action": "click",
+          "id": 21
+        },
+        {
+          "action": "done",
+          "answer": "12 \u00d7 7 = 84"
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '84', expected '84'",
+      "passed": true
+    },
+    {
+      "task": "calc-subtract",
+      "attempt": 1,
+      "status": "done",
+      "steps": 7,
+      "seconds": 8.58,
+      "actions": [
+        {
+          "action": "click",
+          "id": 8
+        },
+        {
+          "action": "click",
+          "id": 8
+        },
+        {
+          "action": "click",
+          "id": 13
+        },
+        {
+          "action": "click",
+          "id": 10
+        },
+        {
+          "action": "click",
+          "id": 11
+        },
+        {
+          "action": "click",
+          "id": 21
+        },
+        {
+          "action": "done",
+          "answer": "54"
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '54', expected '54'",
+      "passed": true
+    },
+    {
+      "task": "calc-decimal",
+      "attempt": 1,
+      "status": "done",
+      "steps": 7,
+      "seconds": 8.41,
+      "actions": [
+        {
+          "action": "click",
+          "id": 16
+        },
+        {
+          "action": "click",
+          "id": 20
+        },
+        {
+          "action": "click",
+          "id": 11
+        },
+        {
+          "action": "click",
+          "id": 9
+        },
+        {
+          "action": "click",
+          "id": 10
+        },
+        {
+          "action": "click",
+          "id": 21
+        },
+        {
+          "action": "done",
+          "answer": "14"
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '14', expected '14'",
+      "passed": true
+    },
+    {
+      "task": "calc-chain",
+      "attempt": 1,
+      "status": "done",
+      "steps": 9,
+      "seconds": 11.45,
+      "actions": [
+        {
+          "action": "click",
+          "id": 15
+        },
+        {
+          "action": "click",
+          "id": 11
+        },
+        {
+          "action": "click",
+          "id": 12
+        },
+        {
+          "action": "click",
+          "id": 5
+        },
+        {
+          "action": "click",
+          "id": 7
+        },
+        {
+          "action": "click",
+          "id": 17
+        },
+        {
+          "action": "click",
+          "id": 8
+        },
+        {
+          "action": "click",
+          "id": 21
+        },
+        {
+          "action": "done",
+          "answer": "41"
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '41', expected '41'",
+      "passed": true
+    },
+    {
+      "task": "calc-long",
+      "attempt": 1,
+      "status": "done",
+      "steps": 16,
+      "seconds": 21.31,
+      "actions": [
+        {
+          "action": "click",
+          "id": 14
+        },
+        {
+          "action": "click",
+          "id": 19
+        },
+        {
+          "action": "click",
+          "id": 15
+        },
+        {
+          "action": "click",
+          "id": 10
+        },
+        {
+          "action": "click",
+          "id": 5
+        },
+        {
+          "action": "click",
+          "id": 14
+        },
+        {
+          "action": "click",
+          "id": 12
+        },
+        {
+          "action": "click",
+          "id": 13
+        },
+        {
+          "action": "click",
+          "id": 14
+        },
+        {
+          "action": "click",
+          "id": 10
+        },
+        {
+          "action": "click",
+          "id": 17
+        },
+        {
+          "action": "click",
+          "id": 14
+        },
+        {
+          "action": "click",
+          "id": 19
+        },
+        {
+          "action": "click",
+          "id": 19
+        },
+        {
+          "action": "click",
+          "id": 21
+        },
+        {
+          "action": "done",
+          "answer": "150"
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '150', expected '150'",
+      "passed": true
+    },
+    {
+      "task": "calc-sign",
+      "attempt": 1,
+      "status": "done",
+      "steps": 3,
+      "seconds": 3.5,
+      "actions": [
+        {
+          "action": "click",
+          "id": 6
+        },
+        {
+          "action": "click",
+          "id": 18
+        },
+        {
+          "action": "done",
+          "answer": "Entered 7 and changed its sign to -7."
+        }
+      ],
+      "correct": true,
+      "detail": "display shows '-7', expected '-7'",
+      "passed": true
+    },
+    {
+      "task": "calc-menu",
+      "attempt": 1,
+      "status": "done",
+      "steps": 3,
+      "seconds": 4.71,
+      "actions": [
+        {
+          "action": "click",
+          "id": 31
+        },
+        {
+          "action": "click",
+          "id": 34
+        },
+        {
+          "action": "done",
+          "answer": "Switched the calculator to Scientific mode."
+        }
+      ],
+      "correct": true,
+      "detail": "scientific keys are shown",
+      "passed": true
+    },
+    {
+      "task": "text-type",
+      "attempt": 1,
+      "status": "done",
+      "steps": 2,
+      "seconds": 2.09,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "Hello from the cua agent"
+        },
+        {
+          "action": "done",
+          "answer": "Typed \"Hello from the cua agent\" into the document."
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'Hello from the cua agent', expected 'Hello from the cua agent'",
+      "passed": true
+    },
+    {
+      "task": "text-lines",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 4.68,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "first line"
+        },
+        {
+          "action": "key",
+          "id": 1,
+          "key": "return",
+          "modifiers": []
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "second line"
+        },
+        {
+          "action": "done",
+          "answer": "Typed \"first line\", pressed Return, and typed \"second line\" into the document."
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'first line\\nsecond line', expected 'first line\\nsecond line'",
+      "passed": true
+    },
+    {
+      "task": "text-compose",
+      "attempt": 1,
+      "status": "done",
+      "steps": 2,
+      "seconds": 2.41,
+      "actions": [
+        {
+          "action": "type",
+          "id": 1,
+          "text": "The moon peeked through the clouds as the rain fell softly."
+        },
+        {
+          "action": "done",
+          "answer": "The moon peeked through the clouds as the rain fell softly."
+        }
+      ],
+      "correct": true,
+      "detail": "document holds 'The moon peeked through the clouds as the rain fell softly.', expected one line mentioning ['moon', 'rain']",
+      "passed": true
+    },
+    {
+      "task": "text-fonts",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 5.8,
+      "actions": [
+        {
+          "action": "click",
+          "id": 11
+        },
+        {
+          "action": "click",
+          "id": 13
+        },
+        {
+          "action": "click",
+          "id": 15
+        },
+        {
+          "action": "done",
+          "answer": "The Fonts panel has been shown."
+        }
+      ],
+      "correct": true,
+      "detail": "the Fonts panel is showing",
+      "passed": true
+    },
+    {
+      "task": "text-new-window",
+      "attempt": 1,
+      "status": "done",
+      "steps": 4,
+      "seconds": 5.44,
+      "actions": [
+        {
+          "action": "click",
+          "id": 9
+        },
+        {
+          "action": "click",
+          "id": 11
+        },
+        {
+          "action": "type",
+          "id": 1,
+          "text": "written in the new window"
+        },
+        {
+          "action": "done",
+          "answer": "Created a new document and typed \"written in the new window\"."
+        }
+      ],
+      "correct": true,
+      "detail": "new document 'Untitled' holds 'written in the new window', expected 'written in the new window'",
+      "passed": true
+    }
+  ]
+}

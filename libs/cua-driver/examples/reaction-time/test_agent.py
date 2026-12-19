@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -31,10 +32,22 @@ class FakeForm:
         self.calls: List[Any] = []
         self.snapshot = 0
         self.refuse_next = False
+        self.windows: List[Any] = [(9, "Form")]
+        self.read_windows: List[Any] = []
+
+    def sent(self) -> set:
+        """The tools called that send input, as opposed to reading."""
+        return {tool for tool, _ in self.calls} - {"get_window_state", "list_windows"}
 
     def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         self.calls.append((tool, dict(arguments)))
+        if tool == "list_windows":
+            return {"structuredContent": {"windows": [
+                {"window_id": window_id, "layer": 0, "title": title, "z_index": index,
+                 "bounds": {"width": 300, "height": 200}}
+                for index, (window_id, title) in enumerate(self.windows)]}}
         if tool == "get_window_state":
+            self.read_windows.append(arguments.get("window_id"))
             self.snapshot += 1
             fields = [
                 {"role": "AXTextField", "label": name, "value": value or None, "enabled": True}
@@ -223,6 +236,7 @@ class Stub(unittest.TestCase):
 
 class Loop(unittest.TestCase):
     def agent(self, form: FakeForm, model: Any, **options: Any) -> agent.Agent:
+        options.setdefault("allow_risky", True)
         return agent.Agent(form, model, TARGET, agent.FORM_TASK, "s", **options)  # type: ignore
 
     def test_the_form_task_runs_to_done_over_http(self) -> None:
@@ -257,7 +271,7 @@ class Loop(unittest.TestCase):
         outcome = self.agent(form, model).run()
         self.assertEqual(outcome["status"], "invalid_replies")
         self.assertEqual(outcome["invalid_replies"], agent.MAX_INVALID_REPLIES)
-        self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+        self.assertEqual(form.sent(), set())
         self.assertIn("not a valid action", model.prompts[1][1]["content"])
 
     def test_one_bad_reply_does_not_end_the_run(self) -> None:
@@ -270,12 +284,12 @@ class Loop(unittest.TestCase):
     def test_dry_run_and_a_declined_confirmation_send_nothing(self) -> None:
         for options, status in (
             ({"dry_run": True}, "dry_run"),
-            ({"confirm": lambda _words: False}, "stopped"),
+            ({"confirm": lambda _words: False, "confirm_all": True}, "stopped"),
         ):
             form = FakeForm()
             outcome = self.agent(form, Scripted('{"action":"click","id":3}'), **options).run()
             self.assertEqual(outcome["status"], status)
-            self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+            self.assertEqual(form.sent(), set())
             self.assertEqual(form.submitted, {})
 
     def test_the_step_limit_ends_a_model_that_never_finishes(self) -> None:
@@ -320,7 +334,9 @@ class ResponsesApi(unittest.TestCase):
         )
         self.addCleanup(client.close)
         form = FakeForm()
-        outcome = agent.Agent(form, client, TARGET, agent.FORM_TASK, "s").run()  # type: ignore
+        runner = agent.Agent(form, client, TARGET, agent.FORM_TASK, "s",  # type: ignore
+                             allow_risky=True)
+        outcome = runner.run()
         self.assertEqual(outcome["status"], "done")
         self.assertEqual(form.submitted, agent.FORM_EXPECTED)
         self.assertEqual(set(stub.paths), {"/v1/responses"})
@@ -358,6 +374,10 @@ class Decisions(unittest.TestCase):
                 "type_2_0": 'Type "Ada Lovelace" into the text field "City"',
                 "type_2_1": 'Type "London" into the text field "City"',
                 "click_3": 'Click the button "Submit"',
+                "key_1_return": 'Press the Return key in the text field "Name"',
+                "key_2_return": 'Press the Return key in the text field "City"',
+                "key_tab": "Press the Tab key to move to the next field",
+                "key_escape": "Press the Escape key to close an open menu or dialog",
                 "wait": "The next step is not possible yet because the window is still loading",
                 "done": "Every step of the task has already been taken; stop",
                 "fail": "The task cannot be done in this window",
@@ -372,7 +392,8 @@ class Decisions(unittest.TestCase):
         stub = StubModel()
         self.addCleanup(stub.close)
         form = FakeForm()
-        runner = agent.Agent(form, self.client(stub), TARGET, agent.FORM_TASK, "s")  # type: ignore
+        runner = agent.Agent(form, self.client(stub), TARGET, agent.FORM_TASK,  # type: ignore
+                             "s", allow_risky=True)
         outcome = runner.run()
         self.assertEqual(outcome["status"], "done")
         self.assertEqual(form.submitted, agent.FORM_EXPECTED)
@@ -404,7 +425,7 @@ class Decisions(unittest.TestCase):
         form = FakeForm()
         outcome = agent.Agent(form, Rogue(), TARGET, agent.FORM_TASK, "s").run()  # type: ignore
         self.assertEqual(outcome["status"], "invalid_replies")
-        self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+        self.assertEqual(form.sent(), set())
 
         stub = StubModel()
         self.addCleanup(stub.close)
@@ -424,7 +445,7 @@ class Decisions(unittest.TestCase):
         outcome = agent.Agent(form, Guesses(), TARGET, agent.FORM_TASK, "s").run()  # type: ignore
         self.assertEqual(outcome["status"], "unsure")
         self.assertIn("0.34", outcome["detail"])
-        self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+        self.assertEqual(form.sent(), set())
         sure = agent.Agent(form, Guesses(), TARGET, agent.FORM_TASK, "s",  # type: ignore
                            min_probability=0.3)
         self.assertEqual(sure.decide(screen_of(form))["action"], "click")
@@ -439,7 +460,7 @@ class Decisions(unittest.TestCase):
 
         form = Unverifiable()
         runner = agent.Agent(form, Scripted('{"action":"click","id":3}', '{"action":"done"}'),
-                             TARGET, agent.FORM_TASK, "s")  # type: ignore
+                             TARGET, agent.FORM_TASK, "s", allow_risky=True)  # type: ignore
         outcome = runner.run()
         self.assertEqual(runner.history, ['click button "Submit": sent'])
         self.assertEqual(outcome["steps"][0]["result"]["outcome"], "unverifiable")
@@ -465,6 +486,287 @@ class Decisions(unittest.TestCase):
         assert choice is not None
         self.assertEqual(choice.label, "GO")
         self.assertEqual(sorted(seen[0][2]), ["b0", "b1", "none"])
+
+
+def controls(*specs: Any) -> agent.Screen:
+    """A screen from (role, label) or (role, label, enabled) tuples."""
+    elements = [
+        {"role": spec[0], "label": spec[1], "enabled": spec[2] if len(spec) > 2 else True,
+         "element_token": f"s:{n}"}
+        for n, spec in enumerate(specs)
+    ]
+    return agent.read_screen({"structuredContent": {"elements": elements}})
+
+
+class Guard(unittest.TestCase):
+    def test_what_counts_as_risky(self) -> None:
+        screen = controls(("AXButton", "Delete All"), ("AXButton", "7"), ("AXButton", "Send"),
+                          ("AXTextArea", "Body"), ("AXTextField", "Search"))
+
+        def risky(reply: str) -> bool:
+            return agent.is_risky(agent.parse_action(reply, screen), screen)
+
+        self.assertTrue(risky('{"action":"click","id":1}'))
+        self.assertTrue(risky('{"action":"click","id":3}'))
+        self.assertFalse(risky('{"action":"click","id":2}'))
+        self.assertFalse(risky('{"action":"type","id":4,"text":"delete everything"}'))
+        self.assertTrue(risky('{"action":"key","key":"q","modifiers":["cmd"]}'))
+        self.assertFalse(risky('{"action":"key","key":"a","modifiers":["cmd"]}'))
+        # Return in a single-line field can press a default button; in a text
+        # area it is a new line.
+        self.assertTrue(risky('{"action":"key","key":"return","id":5}'))
+        self.assertFalse(risky('{"action":"key","key":"return","id":4}'))
+        self.assertFalse(risky('{"action":"key","key":"tab"}'))
+
+    def test_a_risky_action_needs_someone_to_say_yes(self) -> None:
+        click_submit = '{"action":"click","id":3}'
+        for options, status, sent in (
+            ({}, "needs_approval", False),
+            ({"confirm": lambda _words: False}, "stopped", False),
+            ({"confirm": lambda _words: True}, "done", True),
+            ({"allow_risky": True}, "done", True),
+        ):
+            with self.subTest(options=options):
+                form = FakeForm()
+                runner = agent.Agent(form, Scripted(click_submit, '{"action":"done"}'),
+                                     TARGET, agent.FORM_TASK, "s", **options)  # type: ignore
+                self.assertEqual(runner.run()["status"], status)
+                self.assertEqual(bool(form.submitted), sent)
+
+    def test_a_plain_action_is_sent_without_asking(self) -> None:
+        form = FakeForm()
+        asked: List[str] = []
+        runner = agent.Agent(
+            form, Scripted('{"action":"type","id":1,"text":"x"}', '{"action":"done"}'),
+            TARGET, agent.FORM_TASK, "s", confirm=lambda w: bool(asked.append(w)),  # type: ignore
+        )
+        self.assertEqual(runner.run()["status"], "done")
+        self.assertEqual((asked, form.values["Name"]), ([], "x"))
+
+
+class Windows(unittest.TestCase):
+    def test_a_new_window_is_followed_and_left_when_it_closes(self) -> None:
+        form = FakeForm()
+        runner = agent.Agent(form, None, TARGET, "t", "s")  # type: ignore
+        self.assertIsNone(runner.follow_windows())
+        form.windows.insert(0, (12, "Save"))
+        self.assertEqual(runner.follow_windows(), 'a new window opened: "Save"; now working in it')
+        runner.observe()
+        self.assertEqual(form.read_windows[-1], 12)
+        self.assertIsNone(runner.follow_windows())
+        form.windows.pop(0)
+        self.assertEqual(runner.follow_windows(), 'that window closed; back in "Form"')
+        runner.observe()
+        self.assertEqual(form.read_windows[-1], 9)
+
+    def test_the_model_is_told_when_the_window_changes(self) -> None:
+        form = FakeForm()
+        model = Scripted('{"action":"type","id":1,"text":"x"}', '{"action":"done"}')
+        runner = agent.Agent(form, model, TARGET, "t", "s")  # type: ignore
+        original = form.call
+
+        def call(tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+            result = original(tool, arguments)
+            if tool == "type_text":
+                form.windows.insert(0, (12, "Sheet"))
+            return result
+
+        form.call = call  # type: ignore
+        self.assertEqual(runner.run()["status"], "done")
+        self.assertIn('a new window opened: "Sheet"', model.prompts[1][1]["content"])
+
+
+class Named(unittest.TestCase):
+    def setUp(self) -> None:
+        self.screen = controls(("AXButton", "4"), ("AXButton", "5"), ("AXButton", "OK"),
+                               ("AXButton", "OK"))
+
+    def parse(self, reply: str) -> Dict[str, Any]:
+        return agent.parse_action(reply, self.screen)
+
+    def test_a_matching_name_or_no_name_keeps_the_id(self) -> None:
+        self.assertEqual(self.parse('{"action":"click","name":"5","id":2}')["id"], 2)
+        self.assertEqual(self.parse('{"action":"click","id":2}')["id"], 2)
+
+    def test_a_name_that_disagrees_wins_when_one_control_has_it(self) -> None:
+        self.assertEqual(self.parse('{"action":"click","name":"4","id":2}')["id"], 1)
+
+    def test_a_name_no_control_or_several_controls_have_is_refused(self) -> None:
+        for name in ("9", "OK"):
+            with self.assertRaises(agent.ActionError):
+                self.parse('{"action":"click","name":"%s","id":1}' % name)
+
+
+class Numbers(unittest.TestCase):
+    def test_long_numbers_are_followed_by_their_digits(self) -> None:
+        self.assertEqual(agent.spell_numbers("work out 1024 divided by 16."),
+                         "work out 1024 (the digits 1, 0, 2, 4) divided by 16 (the digits 1, 6).")
+
+    def test_single_digits_decimals_and_quoted_text_are_left_alone(self) -> None:
+        for task in ("7 times 8", "3.5 times 4", 'type "call 911 now"', "version v12", "1,024"):
+            self.assertEqual(agent.spell_numbers(task), task)
+        self.assertEqual(agent.spell_numbers('add 12 then type "12"'),
+                         'add 12 (the digits 1, 2) then type "12"')
+
+
+class Unreadable(unittest.TestCase):
+    class Hidden(FakeForm):
+        """A window accessibility cannot see until its app is activated."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.fronted = 0
+
+        def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+            if tool == "bring_to_front":
+                self.calls.append((tool, dict(arguments)))
+                self.fronted += 1
+                return {"structuredContent": {"activated": True}}
+            if tool == "get_window_state" and not self.fronted:
+                self.calls.append((tool, dict(arguments)))
+                return {"structuredContent": {
+                    "elements": [], "degraded": True, "degraded_reason": "ax_window_unresolved"}}
+            return super().call(tool, arguments)
+
+    def test_an_unreadable_window_ends_the_run_and_says_why(self) -> None:
+        form = self.Hidden()
+        model = Scripted('{"action":"done"}')
+        outcome = agent.Agent(form, model, TARGET, "t", "s").run()  # type: ignore
+        self.assertEqual(outcome["status"], "unreadable")
+        self.assertIn("--bring-to-front", outcome["detail"])
+        self.assertEqual((model.prompts, form.fronted), ([], 0))
+
+    def test_it_is_activated_once_when_that_is_allowed(self) -> None:
+        form = self.Hidden()
+        runner = agent.Agent(form, Scripted('{"action":"done"}'), TARGET, "t", "s",  # type: ignore
+                             bring_to_front=True)
+        with mock.patch.object(agent.time, "sleep"):
+            self.assertEqual(runner.run()["status"], "done")
+        self.assertEqual(form.fronted, 1)
+
+
+class Settling(unittest.TestCase):
+    def test_only_actions_that_open_windows_are_watched(self) -> None:
+        form = FakeForm()
+        runner = agent.Agent(form, None, TARGET, "t", "s")  # type: ignore
+        runner.follow_windows()
+        screen = controls(("AXMenuItem", "New"), ("AXButton", "7"), ("AXButton", "Open…"))
+        form.windows.insert(0, (12, "Untitled"))
+        self.assertIsNone(runner.settle({"action": "click", "id": 2}, screen))
+        self.assertIsNone(runner.settle({"action": "type", "id": 1, "text": "x"}, screen))
+        self.assertEqual(runner.target["window_id"], 9)
+        self.assertIn("Untitled", runner.settle({"action": "click", "id": 1}, screen) or "")
+        self.assertEqual(runner.target["window_id"], 12)
+
+    def test_an_ellipsis_and_a_command_key_are_watched_too(self) -> None:
+        for action in ({"action": "click", "id": 3},
+                       {"action": "key", "key": "n", "modifiers": ["cmd"]}):
+            form = FakeForm()
+            runner = agent.Agent(form, None, TARGET, "t", "s")  # type: ignore
+            runner.follow_windows()
+            form.windows.insert(0, (12, "Open"))
+            screen = controls(("AXMenuItem", "New"), ("AXButton", "7"), ("AXButton", "Open…"))
+            self.assertIn("Open", runner.settle(action, screen) or "")
+
+
+class Vision(unittest.TestCase):
+    def screen(self, image: bool) -> agent.Screen:
+        result: Dict[str, Any] = {"structuredContent": {
+            "elements": [], "screenshot_width": 400, "screenshot_height": 300}}
+        if image:
+            result["content"] = [{"type": "image", "mimeType": "image/jpeg", "data": "QUJD"}]
+        return agent.read_screen(result)
+
+    def test_a_point_is_accepted_only_inside_a_screenshot(self) -> None:
+        seen = self.screen(image=True)
+        # 0 to 1000 across a 400 by 300 picture.
+        action = agent.parse_action('{"action":"click_at","x":300,"y":148.5}', seen)
+        self.assertEqual(action, {"action": "click_at", "x": 120.0, "y": 44.5})
+        edge = agent.parse_action('{"action":"click_at","x":1000,"y":1000}', seen)
+        self.assertEqual((edge["x"], edge["y"]), (399.0, 299.0))
+        self.assertEqual(
+            agent.tool_call(action, seen, TARGET, {"session": "s"}),
+            ("click", {"session": "s", "pid": 7, "window_id": 9, "x": 120.0, "y": 44.5}),
+        )
+        self.assertTrue(agent.is_risky(action, seen))
+        for reply in ('{"action":"click_at","x":1001,"y":10}', '{"action":"click_at","x":-1,"y":1}',
+                      '{"action":"click_at","x":"12","y":1}', '{"action":"click_at","x":5}'):
+            with self.subTest(reply=reply), self.assertRaises(agent.ActionError):
+                agent.parse_action(reply, seen)
+        with self.assertRaises(agent.ActionError):
+            agent.parse_action('{"action":"click_at","x":1,"y":1}', self.screen(image=False))
+
+    def test_the_prompt_offers_points_only_with_a_picture(self) -> None:
+        with_picture = agent.build_messages("t", self.screen(image=True), [])[0]["content"]
+        without = agent.build_messages("t", self.screen(image=False), [])[0]["content"]
+        self.assertIn("click_at", with_picture)
+        self.assertEqual(without, agent.SYSTEM_PROMPT)
+
+
+class LargeWindows(unittest.TestCase):
+    def test_separators_are_left_out(self) -> None:
+        screen = controls(("AXMenuItem", "Basic"), ("AXMenuItem", "", False),
+                          ("AXMenuItem", "Scientific"))
+        self.assertEqual([e.label for e in screen.elements], ["Basic", "Scientific"])
+        self.assertEqual(screen.hidden, 0)
+
+    def test_the_least_useful_controls_go_first(self) -> None:
+        specs = [("AXMenuBarItem", "File"), ("AXButton", "Greyed", False), ("AXButton", ""),
+                 ("AXTextField", ""), ("AXButton", "Save"), ("AXButton", "Open")]
+        elements = [
+            {"role": role, "label": label, "enabled": not rest, "element_token": f"s:{n}"}
+            for n, (role, label, *rest) in enumerate(specs)
+        ]
+        result = {"structuredContent": {"elements": elements}}
+
+        def kept(limit: int) -> List[str]:
+            return [e.describe() for e in agent.read_screen(result, limit).elements]
+
+        self.assertEqual(kept(5), ['menu bar item "File"', 'button ""', 'text field ""',
+                                   'button "Save"', 'button "Open"'])
+        self.assertEqual(kept(4), ['menu bar item "File"', 'text field ""', 'button "Save"',
+                                   'button "Open"'])
+        self.assertEqual(kept(3), ['text field ""', 'button "Save"', 'button "Open"'])
+        self.assertEqual(agent.read_screen(result, 3).hidden, 3)
+
+
+class Writer(unittest.TestCase):
+    def test_a_decision_picks_the_field_and_the_writer_words_it(self) -> None:
+        class Picks:
+            api = "systemone"
+
+            def __init__(self) -> None:
+                self.offered: List[Dict[str, str]] = []
+
+            def choose(self, _state: str, _question: str, criteria: Dict[str, str],
+                       _images: Any) -> Any:
+                self.offered.append(criteria)
+                return ("write_1" if len(self.offered) == 1 else "done"), {}
+
+        form = FakeForm()
+        picks, writer = Picks(), Scripted('<think>short</think>"Dear Ada, thank you."')
+        runner = agent.Agent(form, picks, TARGET, "Write a thank-you note to Ada in Name",
+                             "s", writer=writer)  # type: ignore
+        self.assertEqual(runner.run()["status"], "done")
+        self.assertEqual(form.values["Name"], "Dear Ada, thank you.")
+        self.assertIn("write_1", picks.offered[0])
+        self.assertEqual(writer.prompts[0][0]["content"], agent.WRITER_PROMPT)
+        self.assertTrue(writer.prompts[0][1]["content"].endswith(
+            'Write the text to type into: [1] text field "Name"'))
+        # With no writer there is nothing to offer for unquoted text.
+        self.assertNotIn("write_1", agent.decision_options("t", screen_of(FakeForm())))
+
+    def test_an_empty_draft_sends_nothing(self) -> None:
+        class Picks:
+            api = "systemone"
+
+            def choose(self, *_: Any) -> Any:
+                return "write_1", {}
+
+        form = FakeForm()
+        runner = agent.Agent(form, Picks(), TARGET, "t", "s", writer=Scripted("  "))  # type: ignore
+        self.assertEqual(runner.run()["status"], "invalid_replies")
+        self.assertEqual(form.sent(), set())
 
 
 class Harness(unittest.TestCase):

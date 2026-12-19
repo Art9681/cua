@@ -34,11 +34,11 @@ python3 agent.py --demo --stub
 ```
 
 ```text
-step  1  observe     56 ms  decide      1 ms  act    917 ms  type "Ada Lovelace" into text field "Name": confirmed
-step  2  observe     13 ms  decide      1 ms  act    715 ms  type "London" into text field "City": confirmed
-step  3  observe      9 ms  decide      1 ms  act    942 ms  click button "Submit": unverifiable
-step  4  observe     10 ms  decide      1 ms  act      0 ms  done
-done  (4 steps, 2.67 s)
+step  1  observe     80 ms  decide      1 ms  act    406 ms  type "Ada Lovelace" into text field "Name": confirmed
+step  2  observe     19 ms  decide      1 ms  act    428 ms  type "London" into text field "City": confirmed
+step  3  observe     36 ms  decide      1 ms  act    582 ms  click button "Submit": unverifiable
+step  4  observe     22 ms  decide      1 ms  act      0 ms  done
+done  (4 steps, 1.58 s)
 PASS: the fixture received {'name': 'Ada Lovelace', 'city': 'London'}
 ```
 
@@ -53,11 +53,15 @@ python3 agent.py --app TextEdit --task "Type hello into the document" \
 - **The window.** `--app NAME` with an optional `--window-title TEXT`, or `--pid` with `--window-id`. An app with no Dock icon, such as the fixture, is found by `--pid` only.
 - **The model.** `--model-url` and `--model`, with `--model-key-env VAR` for an API key (sent only over HTTPS or to this machine) and `--model-extra '{"…":…}'` for extra request fields. `--screenshot` also sends the window's picture, for a vision model.
 - **The API.** `--model-api chat` (the default) posts to `/chat/completions`. `--model-api responses` posts to `/responses`: the system prompt goes in `instructions`, the turn in `input`, the limit in `max_output_tokens` (at least 16), and the reply is read from the `output_text` parts of the reply's message items, so a reasoning item is skipped. Each request is complete in itself; nothing depends on the server storing a previous one. A null in `--model-extra` drops a field, for a model that refuses it: `--model-extra '{"temperature": null}'`.
-- **A decisions model.** `--model-api systemone` posts to a System One decisions endpoint (`/systemone`; a full `…/v1/systemone` URL is also accepted). No text is generated. Each turn is one `choice` question whose options are the actions open on the screen: click each enabled control, type each quoted phrase from the task into each text field, wait, done or fail. The window and the steps so far are the `state`. The model's answer is an option id, looked up in the agent's own table, and an id that was not offered sends nothing. Because the model writes nothing, the text to type must appear in the task in double quotes, and keys and scrolling are not offered. `--screenshot` sends the picture in the request's `images`. When the model's best option scores under `--min-probability` (default 0.5) the run stops as `unsure` and sends nothing.
-- **Staying in control.** `--dry-run` shows the first action and sends nothing. `--confirm` asks before each action. `--max-steps` (default 20) bounds a run.
-- **Speed.** The Driver's defaults are kept, so an action takes 0.7 to 0.9 s here. `--post-action-wait none --cursor fast` removes most of that.
+- **A decisions model.** `--model-api systemone` posts to a System One decisions endpoint (`/systemone`; a full `…/v1/systemone` URL is also accepted). No text is generated. Each turn is one `choice` question whose options are the actions open on the screen: click each enabled control, type each quoted phrase from the task into each text input, press Return in a text input, press Tab or Escape, scroll when there is a scroll area, wait, done or fail. The window and the steps so far are the `state`. The answer is an option id, looked up in the agent's own table, and an id that was not offered sends nothing. `--screenshot` sends the picture in the request's `images`. When the model's best option scores under `--min-probability` (default 0.5) the run stops as `unsure` and sends nothing. In the question, a number of two or more digits is followed by its digits (`1024 (the digits 1, 0, 2, 4)`), outside quoted text.
+- **Free text with a decisions model.** A decisions model writes nothing, so on its own it can only type phrases the task puts in double quotes. `--writer-url` and `--writer-model` name a chat model that words the rest: each text input gets one more option, "write text the task describes", and when the decisions model picks it the writer is asked for the text for that one field.
+- **Staying in control.** `--dry-run` shows the first action and sends nothing. `--confirm` asks before each action. `--max-steps` (default 20) bounds a run. An action that looks destructive or outward-facing is never sent unasked: a click on a control named delete, send, submit, pay, quit and the like, Cmd with Q, W or Delete, Return in a single-line field, and any click on a bare point. On a terminal you are asked; with no one to ask the run ends as `needs_approval`. `--allow-risky` turns the check off.
+- **Windows.** The agent starts on one window and follows the app. A window the app opens after an action (a dialog, a new document) becomes the one it works on, and when that closes it goes back. It never follows another app. `--app` starts the app in the background if it is not running. macOS gives accessibility no window for one an app made while in the background; the run then ends as `unreadable`, and `--bring-to-front` activates the app once instead, which takes keyboard focus.
+- **Pictures.** With `--screenshot` and a chat or Responses model, the model may also reply `click_at` with a point in the screenshot. `--picture-only` sends the picture and no control list, for a window that draws its own controls. A point is given on a scale of 0 to 1000 across the picture's width and height, and the agent converts it. The scale is stated because a vision model asked for pixels answered in pixels on some turns and in 0 to 1000 on others; with the scale stated its clicks were within 2 px of the target's centre.
+- **Large windows.** At most `--max-elements` controls (default 150) are listed. Past that, disabled controls go first, then unnamed ones that take no text, then the menu bar.
+- **Speed.** The cursor's glide animation is off by default (`--cursor fast`), so an action takes 0.35 to 0.6 s here. `--post-action-wait none` removes most of the rest, at the cost of the Driver's own check for a new window or dialog.
 
-The model can only reply with one of seven actions: `click`, `type`, `key`, `scroll`, `wait`, `done`, `fail`. Each names a control by its number in the current list. It cannot name a Driver tool, a process, a window or a coordinate, and a reply that is anything else sends nothing. Three such replies in a row end the run. Each driver result goes back to the model as a line of history.
+A chat model can only reply with one of eight actions: `click`, `click_at`, `type`, `key`, `scroll`, `wait`, `done`, `fail`. Each names a control by its number in the current list and by its name, or with `click_at` a point in the attached picture. When the number and the name disagree, the name wins if exactly one control has it, and otherwise the reply is refused. It cannot name a Driver tool, a process or a window, and a reply that is anything else sends nothing. Three such replies in a row end the run. Each driver result goes back to the model as a line of history.
 
 The agent sends real input to the window you name, and the window's text goes to the model endpoint you name. Text in the window is given to the model as content, with an instruction not to obey it; that reduces but does not remove the risk of a page steering the model, so use `--confirm` on windows that show content you do not trust.
 
@@ -70,16 +74,64 @@ python3 reaction.py --policy agent --decide-url http://127.0.0.1:8000/v1 --decid
 
 `--decide-api responses` selects the Responses API there, and `--decide-api systemone` a decisions endpoint, for the agent and for the plain decide slot.
 
-Measured with a decisions model (`pplx-decider-flash-v1.3`, self-hosted on the local network) deciding, waits off and cursor hidden, 20 of 20 targets and no false clicks in each row. The record is in `evidence/macos-2026-12-18-systemone.json`.
+Measured with waits off and cursor hidden. The decisions model is `pplx-decider-flash-v1.3`, self-hosted on the local network, and the chat model is `qwen3.8-flash-next` on the same Mac. The decisions rows hit 20 of 20 targets, and no row had a false click. The record is in `evidence/macos-2026-12-18-systemone.json`.
 
 | Configuration | p50 | p90 | perceive | decide | act→hit | tail | hits/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| tree, decisions model picks the button | 146 | 153 | 5 | 46 | 94 | 156 | 1.58 |
-| agent, decisions model picks the action | 178 | 193 | 7 | 71 | 97 | 156 | 1.50 |
+| tree, decisions model picks the button | 145 | 164 | 8 | 48 | 91 | 156 | 1.59 |
+| agent, decisions model picks the action | 174 | 185 | 7 | 71 | 93 | 156 | 1.54 |
+| agent, chat model writes the action (10 of 10) | 886 | 934 | 157 | 624 | 92 | 156 | 0.77 |
 
-The form demo also passed three times in a row on that model, in 4 steps each, with decisions taking 50 to 260 ms.
+As a loop policy the agent keeps no history: each target is a fresh decision. Shown its earlier clicks on `GO`, the decisions model took the next one for already done and hit 0 of 10.
 
-With the stub, which decides in under 1 ms, the agent reacted in 96 ms p50 over 20 of 20 targets with the waits off, and 516 ms with the Driver's defaults (10 of 10). Those are the loop's cost around a model, with no model in it.
+With the stub, which decides in under 1 ms, the agent reacted in 97 ms p50 with the waits off. Those are the loop's cost around a model, with no model in it.
+
+## The task suite
+
+`tasks.py` runs the agent on real apps and checks each result outside the model, by reading the app. A pass is the right result on screen and a run that stopped on its own with `done`. The model saying `done` is never taken as proof.
+
+```sh
+python3 tasks.py --list
+python3 tasks.py --model-url http://127.0.0.1:8000/v1 --model my-model \
+  --repeat 3 --bring-to-front --out results/tasks.json
+```
+
+Add `--model-api systemone` for a decisions model, and `--writer-url` with `--writer-model` to give it a chat model for `text-compose`.
+
+It sends real input to Calculator, to TextEdit and to the bundled form. In TextEdit it works only in an empty scratch document it opens, and it closes without saving only the documents that were not open before the task.
+
+Three runs of each task with two models. The decisions model is `pplx-decider-flash-v1.3` on the local network, with `qwen3.8-flash-next` as its writer for `text-compose`. The chat model is `qwen3.8-flash-next` (a vision model, IQ4_NL, served by llama.cpp on the same Mac) over Chat Completions. The records are `evidence/macos-2026-12-19-tasks-decisions.json` and `evidence/macos-2026-12-19-tasks-chat.json`.
+
+| Task | What it asks | Decisions model | Steps | Seconds | Chat model | Steps | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `form-fill` | Fill two fields and submit | 3/3 | 4 | 2.0 | 3/3 | 4 | 4.1 |
+| `picture-click` | Click three targets from the screenshot alone | n/a | – | – | 3/3 | 6 | 7.6 |
+| `calc-multiply` | 12 × 7 | 3/3 | 6 | 3.9 | 3/3 | 6 | 7.0 |
+| `calc-subtract` | 99 − 45 | 3/3 | 7 | 4.5 | 3/3 | 7 | 8.1 |
+| `calc-decimal` | 3.5 × 4 | 3/3 | 7 | 4.6 | 3/3 | 7 | 8.1 |
+| `calc-chain` | 256 ÷ 8 + 9 | 3/3 | 9 | 5.9 | 3/3 | 9 | 11.0 |
+| `calc-long` | 1024 ÷ 16 − 14 + 100 | 3/3 | 16 | 11.0 | 3/3 | 16 | 19.3 |
+| `calc-sign` | Enter 7 and change its sign | 3/3 | 3 | 2.0 | 3/3 | 3 | 3.5 |
+| `calc-menu` | Switch to Scientific from the View menu | 3/3 | 3 | 2.8 | 3/3 | 3 | 4.3 |
+| `text-type` | Type a quoted sentence | 3/3 | 2 | 0.8 | 3/3 | 2 | 2.2 |
+| `text-lines` | Two lines with Return between | 3/3 | 4 | 1.9 | 3/3 | 4 | 4.6 |
+| `text-compose` | Word and type a sentence of its own | 3/3 | 2 | 1.6 | 3/3 | 2 | 2.4 |
+| `text-fonts` | Format > Font > Show Fonts | 3/3 | 4 | 3.6 | 3/3 | 4 | 5.9 |
+| `text-new-window` | File > New, then type in the new document | 3/3 | 4 | 2.2 | 3/3 | 4 | 4.5 |
+
+39 of 39 and 42 of 42. One more pass of all fourteen over the Responses API with the chat model was 14 of 14 (`evidence/macos-2026-12-19-tasks-responses.json`). `picture-click` cannot be done by a decisions model, which picks from a list and cannot name a point. It ends when its window closes after the third target, not with `done`. The calculations are stated as goals ("work out 256 divided by 8, plus 9"), not as button lists.
+
+What the suite turned up, each fixed in the agent or in the suite:
+
+- **On-screen text needs its name.** Shown a bare `2`, the decisions model chose Clear over the next digit (0.47 for the digit). Shown `Edit field: 2`, it chose the digit at 0.91.
+- **A decisions model does not split a number into keys.** After the first digit of 1024 it scored the next digit at 0.09 and preferred Clear. With the digits spelled out in the question the weakest step of that calculation scored 0.91.
+- **A chat model slips on ids when the names are numbers.** Asked for the button `4` at `[10]`, it pressed `[11]`, and four calculator tasks failed. Having it give the name as well, and letting the name correct the id, took the suite from 8 of 12 to 24 of 24.
+- **A chat model repeated finished steps.** It pressed Submit again after the form had gone through, and clicked a field before typing in it. The prompt now says a step listed as sent is done and that typing needs no click first: the form went from 10 steps to 4.
+- **The scale of a picture point has to be stated.** See Pictures above.
+- **A new window appears after the click returns.** The agent typed into the old document after File > New. It now watches for a new window after a menu item, a control ending in an ellipsis, or a Cmd shortcut.
+- **A window made in the background cannot be read.** See Windows above. This first looked like an effect of TextEdit's Fonts panel being open. It is not: the document reads normally with the panel showing.
+- **"Format" is not a risky word.** The first list of risky words stopped the Format menu.
+- **Two mistakes were in the suite.** Calculator applies operator precedence, so "1024 ÷ 16 − 14 × 3" is 22 and not the 150 the task expected; the agent had pressed every key correctly. And the Fonts panel stays in the window list when hidden, so the check now asks whether it is on screen.
 
 ## What it reports
 
@@ -119,7 +171,7 @@ python3 reaction.py --policy tree --post-action-wait none --cursor hidden \
 
 - `--decide-stub`, with `--policy agent`, uses the bundled stand-in instead of a model.
 
-The Chat Completions and Responses paths are checked against local stubs only; no model has been run through them yet. The decisions path has been run against one real model.
+Each of the three APIs has been run against one real model: see the task suite above.
 
 ## Baseline
 
@@ -153,9 +205,10 @@ What the rows show on this build:
 - One machine, one Driver version, macOS only. The numbers compare configurations on this host. They are not a certification of any platform.
 - About one screenshot read in 450 failed with `tool_invocation_failed` during development. The loop retries and reports the count as failed observations.
 - `--cursor hidden` applies the same two session settings as Driver's experimental realtime mode.
-- The agent acts through the accessibility tree only. It lists at most 150 controls and cannot click a position in a picture, so a window that exposes no controls (a canvas, a game) is out of its reach.
+- Each model path has now run against a real model, but only one of each kind: one decisions model, and one chat model that also served as the writer and the vision model. Another model may need different wording. One example: asked to click "whenever one of them is magenta", the vision model clicked the wrong column once in four clicks; asked to "click the middle of the magenta button", it hit 33 of 33.
+- The risky-action check reads the words on a control. An icon button with no name, or a harmless-sounding one, passes it.
 - A decisions model is sensitive to the wording of the history it is shown. The Driver reports most clicks as `unverifiable`, meaning sent but not confirmed. Shown that word, the model treated finished steps as not done: in Calculator it pressed the six right buttons, then cleared the result and started again. The history now says `sent`, and on a replay of that state `done` went from 0.13 to 0.99. This is one model; another may need different wording.
-- On real apps the agent has run three tasks with the decisions model, once or twice each: typing a sentence into an empty TextEdit document, and two calculations in Calculator (six and nine button presses, the second stated as a goal with no button list). All three finished correctly and stopped. That is a small sample on simple windows.
+- The task suite is fourteen tasks in two simple apps and one fixture. It shows the loop holds up there. It says little about a browser or a large app.
 
 ## Fixture protocol
 
@@ -179,4 +232,4 @@ The bundled fixture also has `--mode form`: a Name field, a City field and a Sub
 python3 -m unittest discover -s libs/cua-driver/examples/reaction-time -p 'test_*.py' -v
 ```
 
-These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, the options offered to a decisions model and its request, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
+These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, the options offered to a decisions model and its request, the risky-action check, window following, unreadable windows, picture points and their scale, the check of an id against a name, spelling out numbers, the writer model, trimming a long control list, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
