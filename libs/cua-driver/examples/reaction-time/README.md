@@ -86,6 +86,40 @@ As a loop policy the agent keeps no history: each target is a fresh decision. Sh
 
 With the stub, which decides in under 1 ms, the agent reacted in 97 ms p50 with the waits off. Those are the loop's cost around a model, with no model in it.
 
+## As an MCP tool
+
+`mcp_server.py` serves the agent over MCP (stdio), so a chat application can hand it a task. It sits on top of `cua-driver mcp` and does not replace it. With the Driver's own tools the chat model makes one call per click. Here it makes one call per task, and the model the server was started with decides each step.
+
+```json
+{
+  "command": "python3",
+  "args": [
+    "/path/to/reaction-time/mcp_server.py",
+    "--model-url", "http://HOST:PORT/v1", "--model", "my-decisions-model",
+    "--model-api", "systemone",
+    "--writer-url", "http://HOST:PORT/v1", "--writer-model", "my-chat-model",
+    "--bring-to-front"
+  ]
+}
+```
+
+| Tool | What it does |
+| --- | --- |
+| `run_task` | Takes `app` and `task`, with optional `window_title` and `max_steps`. Returns when the task ends or needs approval. |
+| `approve_action` | Takes `run_id` and `approve`. Sends or refuses the action a paused task is waiting on. |
+| `stop_task` | Takes `run_id`. Stops the task. Actions already sent are not undone. |
+
+A result has the status, each step taken, and what the window showed at the end: its on-screen text and the contents of its text fields, with line breaks kept. That lets the chat model read an answer or check what was typed (a decisions model's `done` carries none). The window text is marked as content from the app, not instructions.
+
+- **Approval.** A risky action is never sent unasked. If the client supports MCP elicitation, the person is asked directly. If not, `run_task` returns `needs_approval` with the pending action, and the task waits up to ten minutes for `approve_action`. The tool's description tells the chat model to ask the user and never to approve on its own, but nothing enforces that: with a client that has no elicitation, the chat model is the one that answers. `--allow-risky` turns the check off.
+- **Progress and stopping.** Each step is sent as a progress notification when the call asks for progress. A cancelled call, or `stop_task`, stops the task before its next step.
+- **One task at a time.** There is one desktop. A second `run_task` is refused while one is running or waiting.
+- **An app with no window.** An app that is running with no window open is reopened in the background, as a click on its Dock icon would.
+
+Run live through an MCP client with the decisions model: a nine-key calculation returned in 8.5 s with `Edit field: 133` in its result; "make a new document, then type" in a TextEdit that had no window took 2.5 s; and "quit the calculator" paused at `Quit Calculator`, did not quit when refused, and quit when approved. In Manifold Desktop, a chat model chained two calls: a 16-key calculation, then a new TextEdit document with the result it had read typed on the second line. Both were right. Not yet run against a real client: the elicitation path, progress, and cancel (covered by the offline tests with a scripted client).
+
+If the tool fails with `No route to host` for a model on the local network while the same address works from a terminal, macOS is refusing local-network access to the application that started the server. This happened when an ad-hoc-signed app had been rebuilt while it was running; quitting and reopening it fixed it.
+
 ## The task suite
 
 `tasks.py` runs the agent on real apps and checks each result outside the model, by reading the app. A pass is the right result on screen and a run that stopped on its own with `done`. The model saying `done` is never taken as proof.
@@ -231,5 +265,7 @@ The bundled fixture also has `--mode form`: a Name field, a City field and a Sub
 ```sh
 python3 -m unittest discover -s libs/cua-driver/examples/reaction-time -p 'test_*.py' -v
 ```
+
+`test_mcp_server.py` covers the MCP server with a scripted agent: the handshake, the tool list, bad arguments, approval by tool and by elicitation, the wait for an answer running out, progress, cancelling and stopping.
 
 These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, the options offered to a decisions model and its request, the risky-action check, window following, unreadable windows, picture points and their scale, the check of an id against a name, spelling out numbers, the writer model, trimming a long control list, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.

@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -97,6 +98,9 @@ class Element:
         self.value = value
         self.enabled = enabled
         self.token = token
+        # The whole value, line breaks kept, for the result. `value` is the
+        # short one-line form the model is shown.
+        self.full = value
 
     def describe(self) -> str:
         return f'{self.role} "{self.label}"'
@@ -194,6 +198,8 @@ def read_screen(result: Dict[str, Any], max_elements: int = 150) -> Screen:
         )
         for number, e in enumerate(usable, start=1)
     ]
+    for element, e in zip(elements, usable):
+        element.full = str(e.get("value") if e.get("value") is not None else "")
     title = _clip(state.get("window_title"))
     texts: List[str] = []
     for item in state.get("observations") or []:
@@ -500,7 +506,8 @@ class Agent:
                  log: Optional[Callable[[str], None]] = None, min_probability: float = 0.5,
                  writer: Any = None, allow_risky: bool = False, confirm_all: bool = False,
                  max_elements: int = 150, bring_to_front: bool = False,
-                 picture_only: bool = False):
+                 picture_only: bool = False,
+                 stop: Optional[Callable[[], bool]] = None):
         self.driver = driver
         self.model = model
         self.writer = writer
@@ -517,6 +524,7 @@ class Agent:
         self.history_lines = history_lines
         self.max_elements = max_elements
         self.picture_only = picture_only
+        self.stop = stop
         self.dry_run = dry_run
         self.confirm = confirm
         self.confirm_all = confirm_all
@@ -535,6 +543,15 @@ class Agent:
     def _switch(self, window_id: int) -> None:
         self.target["window_id"] = window_id
         self.read["window_id"] = window_id
+
+    def _untried_window(self) -> Optional[int]:
+        result = self.driver.call("list_windows", {"pid": self.target["pid"]})
+        for window in (result.get("structuredContent") or {}).get("windows") or []:
+            bounds = window.get("bounds") or {}
+            if window.get("layer") == 0 and window["window_id"] not in self.fronted \
+                    and min(bounds.get("width", 0), bounds.get("height", 0)) >= 50:
+                return int(window["window_id"])
+        return None
 
     def follow_windows(self) -> Optional[str]:
         """Move to a window the app just opened, or back when this one closed.
@@ -596,6 +613,12 @@ class Agent:
                 self.fronted.add(window_id)
                 self.driver.call("bring_to_front", dict(self.target))
                 time.sleep(0.5)
+                return self.observe()
+            # Still unreadable: it may be a helper window the app keeps hidden.
+            # Try the app's other ordinary windows before giving up.
+            other = self._untried_window() if self.bring_to_front else None
+            if other is not None:
+                self._switch(other)
                 return self.observe()
             raise Unreadable(str(state.get("degraded_reason") or "no controls")[:160])
         screen = read_screen(result, self.max_elements)
@@ -724,11 +747,27 @@ class Agent:
         steps: List[Dict[str, Any]] = []
         invalid_run = 0
 
+        seen: List[Screen] = []
+
         def finish(status: str, detail: str = "") -> Dict[str, Any]:
-            return {"status": status, "detail": detail, "steps": steps,
-                    "invalid_replies": self.invalid}
+            outcome = {"status": status, "detail": detail, "steps": steps,
+                       "invalid_replies": self.invalid}
+            if seen:
+                # What the window showed at the last look, for a caller that
+                # wants the result: a decisions model's done carries no answer.
+                # Text inputs are included: what was typed is in a field's
+                # value, not among the labels.
+                outcome["window"] = {
+                    "title": seen[-1].title,
+                    "text": [_clip(t) for t in seen[-1].texts[:20]],
+                    "fields": [{"name": e.describe(), "value": e.full[:MAX_TYPED]}
+                               for e in seen[-1].elements if e.takes_text and e.value][:20],
+                }
+            return outcome
 
         for number in range(1, max_steps + 1):
+            if self.stop is not None and self.stop():
+                return finish("stopped", "cancelled before the next step")
             start = now_ns()
             try:
                 moved = self.follow_windows()
@@ -736,6 +775,7 @@ class Agent:
                     self.note(moved)
                     self.log(f"         {moved}")
                 screen = self.observe()
+                seen[:] = [screen]
             except Unreadable as error:
                 return finish("unreadable", "the driver cannot read this window in the "
                               f"background; --bring-to-front activates the app ({error})")
@@ -909,7 +949,12 @@ def resolve_target(driver: Driver, options: argparse.Namespace) -> Dict[str, Any
         if not tool_ok(started):
             raise SystemExit(f"could not launch {options.app}: " + reaction.tool_failure(started))
         options._launched = True
-        for _ in range(40):
+        for attempt in range(40):
+            if attempt == 12 and sys.platform == "darwin":
+                # Running, but with no window. Reopening, as a click on its
+                # Dock icon does, makes most apps show one. In the background.
+                subprocess.run(["open", "-g", "-a", options.app], capture_output=True,
+                               timeout=20)
             time.sleep(0.25)
             try:
                 return resolve_target(driver, options)

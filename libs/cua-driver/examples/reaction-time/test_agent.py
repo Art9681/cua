@@ -645,6 +645,56 @@ class Unreadable(unittest.TestCase):
         self.assertEqual(form.fronted, 1)
 
 
+class FinalWindow(unittest.TestCase):
+    def test_the_outcome_carries_what_the_fields_hold(self) -> None:
+        form = FakeForm()
+        model = Scripted('{"action":"type","id":1,"text":"Ada"}', '{"action":"done"}')
+        outcome = agent.Agent(form, model, TARGET, "t", "s").run()  # type: ignore
+        self.assertEqual(outcome["status"], "done")
+        self.assertIn({"name": 'text field "Name"', "value": "Ada"},
+                      outcome["window"]["fields"])
+
+
+class HelperWindows(unittest.TestCase):
+    class Two:
+        """An app whose first window never reads and whose second does."""
+
+        def __init__(self) -> None:
+            self.fronted: List[int] = []
+
+        def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+            if tool == "bring_to_front":
+                self.fronted.append(arguments["window_id"])
+                return {"structuredContent": {"activated": True}}
+            if tool == "list_windows":
+                return {"structuredContent": {"windows": [
+                    {"window_id": n, "pid": 7, "layer": 0, "title": title,
+                     "bounds": {"width": 400, "height": 300}}
+                    for n, title in ((9, "Accessory"), (12, "Open"))]}}
+            if tool == "get_window_state" and arguments["window_id"] == 9:
+                return {"structuredContent": {"elements": [], "degraded": True}}
+            if tool == "get_window_state":
+                return {"structuredContent": {"window_title": "Open", "elements": [
+                    {"role": "AXButton", "label": "New Document", "enabled": True,
+                     "element_token": "s:0"}]}}
+            return {"structuredContent": {}}
+
+    def test_another_window_is_tried_when_one_stays_unreadable(self) -> None:
+        app = self.Two()
+        runner = agent.Agent(app, Scripted('{"action":"done"}'), dict(TARGET), "t",  # type: ignore
+                             "s", bring_to_front=True)
+        with mock.patch.object(agent.time, "sleep"):
+            outcome = runner.run()
+        self.assertEqual((outcome["status"], runner.target["window_id"]), ("done", 12))
+        self.assertEqual(app.fronted, [9])
+        self.assertEqual(outcome["window"]["title"], "Open")
+
+    def test_without_permission_to_activate_it_stops_at_the_first(self) -> None:
+        model = Scripted('{"action":"done"}')
+        runner = agent.Agent(self.Two(), model, dict(TARGET), "t", "s")  # type: ignore
+        self.assertEqual(runner.run()["status"], "unreadable")
+
+
 class Settling(unittest.TestCase):
     def test_only_actions_that_open_windows_are_watched(self) -> None:
         form = FakeForm()
