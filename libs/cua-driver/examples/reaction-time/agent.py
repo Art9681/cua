@@ -23,13 +23,31 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import reaction
 from reaction import Candidate, ChatClient, Driver, DriverError, Observation, now_ns, tool_ok
 
 MAX_TEXT = 80
 MAX_TYPED = 2000
+# Characters of window, options and task in one decisions request. About 3,200
+# tokens: a server with a 4,096-token batch refused a browser window at 4,500.
+MAX_REQUEST = 10_000
+MIN_REQUEST = 1_500
+TOO_LARGE = re.compile(
+    r"too (large|long)|context (length|size|window)|maximum context|exceed\w* .*(token|context)",
+    re.I,
+)
+# The driver walks 250 nodes unless asked for more, which on a web page can end
+# in the navigation bar. A window that was cut short is read deeper from then
+# on, and once in full for the result.
+DEEP_NODES = 1_000
+ALL_NODES = 4_000
+MAX_CONTENT = 12_000  # characters of window text in a result
+# Uncertain waits in a row before a run stops as unsure. Waiting does no harm.
+MAX_UNSURE_WAITS = 3
+# Roles that carry what a page says, for the result.
+READABLE = {"static text", "heading", "link"}
 MODIFIERS = {"cmd", "shift", "option", "alt", "ctrl", "fn"}
 DIRECTIONS = {"up", "down", "left", "right"}
 # Replies in a row that are not a valid action before the run gives up.
@@ -75,6 +93,9 @@ RISKY = re.compile(
 RISKY_KEYS = {"q", "w", "delete", "backspace", "return", "enter"}
 ACTING = ("click", "click_at", "type", "key", "scroll")
 POINT_SCALE = 1000
+# Safari, Chrome and Edge, Firefox.
+ADDRESS_BARS = {"smart search field", "address and search bar",
+                "search with google or enter address"}
 TEXT_INPUTS = ("text field", "text area", "search field", "combo box", "secure text field")
 
 FORM_TASK = (
@@ -126,6 +147,8 @@ class Screen:
         self.elements = elements
         self.texts = texts
         self.hidden = hidden
+        self.content: List[str] = []  # what the window says, for the result
+        self.cut_short = False  # the driver stopped before the end of the window
         self.image = image  # (mime type, base64 data)
         self.image_size = image_size if image else None  # (width, height) in its pixels
         self.signature = (
@@ -215,8 +238,35 @@ def read_screen(result: Dict[str, Any], max_elements: int = 150) -> Screen:
         None,
     )
     size = (state.get("screenshot_width"), state.get("screenshot_height"))
-    return Screen(title, elements, texts, len(present) - len(elements), image,
-                  size if all(isinstance(n, int) and n > 0 for n in size) else None)
+    screen = Screen(title, elements, texts, len(present) - len(elements), image,
+                    size if all(isinstance(n, int) and n > 0 for n in size) else None)
+    screen.content = _content(texts, present)
+    screen.cut_short = bool(state.get("truncated"))
+    return screen
+
+
+def _content(texts: List[str], present: List[Dict[str, Any]]) -> List[str]:
+    """The window's text for a caller to read. A web page's is in its controls.
+
+    Kept in page order. Only a line that repeats the one before it is dropped (a
+    link and the text inside it), so "3 hours ago" stays with each post it is on.
+    """
+    lines: List[str] = []
+    room = MAX_CONTENT
+    # `texts` last: on a web page those are mostly the pop-up dates on each item.
+    for said in [
+        str(e.get("label") or e.get("title") or e.get("value") or "") for e in present
+        if role_name(str(e.get("role") or "")) in READABLE
+    ] + texts:
+        line = " ".join(said.split())[:300]
+        if not re.search(r"\w", line) or (lines and lines[-1] == line):
+            continue
+        room -= len(line) + 1
+        if room < 0:
+            lines.append("(more text not shown)")
+            break
+        lines.append(line)
+    return lines
 
 
 def build_messages(task: str, screen: Screen, history: List[str]) -> List[Dict[str, Any]]:
@@ -238,20 +288,58 @@ def build_messages(task: str, screen: Screen, history: List[str]) -> List[Dict[s
 MAX_OPTIONS = 250
 
 
-def decision_options(task: str, screen: Screen,
-                     writer: bool = False) -> Dict[str, Tuple[str, Dict[str, Any]]]:
+def _holds(element: Element, text: str) -> bool:
+    """Whether a field already has this long text, all of it.
+
+    The model is shown the first MAX_TEXT characters of a field, so it cannot
+    see that longer text is complete, and typed an email again and again. Short
+    text it can see, and may be asked to repeat. Spacing and curly quotes are
+    ignored, since an app changes those as text is typed.
+    """
+    def plain(value: str) -> str:
+        for curly, straight in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"')):
+            value = value.replace(curly, straight)
+        return " ".join(value.split())
+
+    wanted = plain(text)
+    return len(wanted) > MAX_TEXT and wanted in plain(element.full)
+
+
+def mark_typed(task: str, screen: Screen) -> str:
+    """The task with each long quoted text a field already has cut to its start.
+
+    Left whole, the line breaks inside an email read as Return keys still to
+    be pressed.
+    """
+    def cut(found: "re.Match[str]") -> str:
+        text = found.group(1)
+        if not any(_holds(element, text) for element in screen.elements if element.takes_text):
+            return found.group(0)
+        start = " ".join(text.split())[:40]
+        return f'"{start}..." (all {len(text.split())} words of it are already typed)'
+
+    return re.sub(r'"([^"]{1,%d})"' % MAX_TYPED, cut, task)
+
+
+def decision_options(
+    task: str, screen: Screen, writer: bool = False, offered: Optional[Set[int]] = None,
+    written: Sequence[str] = (),
+) -> Dict[str, Tuple[str, Dict[str, Any]]]:
     """Every action open on this screen, as option id → (meaning, action).
 
     A decisions model picks an option and writes nothing, so the text an
     option may type has to come from somewhere else: each quoted phrase in the
     task, and, when a writer model is configured, one "write" option per text
-    input whose wording that model composes after the pick.
+    input whose wording that model composes after the pick. `offered` limits
+    the controls to those numbers; the ids still refer to the whole screen.
+    Long text a field already has, quoted or `written` by the writer, is not
+    offered for it again.
     """
     phrases = list(dict.fromkeys(re.findall(r'"([^"]{1,%d})"' % MAX_TYPED, task)))
     options: Dict[str, Tuple[str, Dict[str, Any]]] = {}
     inputs = 0
     for element in screen.elements:
-        if not element.enabled:
+        if not element.enabled or (offered is not None and element.number not in offered):
             continue
         number, name = element.number, element.describe()
         if not element.takes_text:
@@ -259,11 +347,13 @@ def decision_options(task: str, screen: Screen,
             continue
         inputs += 1
         for index, phrase in enumerate(phrases):
+            if _holds(element, phrase):
+                continue
             options[f"type_{number}_{index}"] = (
                 f'Type "{phrase}" into the {name}',
                 {"action": "type", "id": number, "text": phrase},
             )
-        if writer:
+        if writer and not any(_holds(element, text) for text in written):
             options[f"write_{number}"] = (
                 f"Write text that the task describes but does not quote into the {name}",
                 {"action": "write", "id": number},
@@ -279,7 +369,7 @@ def decision_options(task: str, screen: Screen,
     ):
         options[f"key_{key}"] = (meaning, {"action": "key", "key": key, "modifiers": []})
     area = next((e.number for e in screen.elements if e.role == "scroll area"), None)
-    if area or screen.hidden:
+    if area or screen.hidden or offered is not None:
         for direction in ("down", "up"):
             action: Dict[str, Any] = {"action": "scroll", "direction": direction, "amount": 5}
             if area:
@@ -319,8 +409,85 @@ def spell_numbers(task: str) -> str:
 
 
 def decision_state(screen: Screen, history: List[str]) -> str:
+    return screen.render() + _steps(history)
+
+
+def _steps(history: List[str]) -> str:
     steps = "\n".join(f"{n}. {line}" for n, line in enumerate(history, start=1)) or "(none yet)"
-    return f"{screen.render()}\n\nSteps already taken:\n{steps}"
+    return f"\n\nSteps already taken:\n{steps}"
+
+
+def compact_state(screen: Screen, history: List[str], room: int) -> str:
+    """The window without its list of controls, which the options already name.
+
+    Only what an option cannot say is kept: what fields hold, and then as much
+    of the window's text as fits in `room` characters.
+    """
+    lines = [f"Window: {screen.title}"]
+    fields = [e.line() for e in screen.elements if e.takes_text and e.enabled]
+    if fields:
+        lines += ["Text fields:"] + fields[:10]
+    steps = _steps(history)
+    room -= sum(len(line) + 1 for line in lines) + len(steps)
+    said = []
+    for line in screen.content:
+        text = f"- {_clip(line)}"
+        room -= len(text) + 1
+        if room < 0:
+            break
+        said.append(text)
+    if said:
+        lines += ["Text on screen:"] + said
+    return "\n".join(lines) + steps
+
+
+def decision_request(
+    task: str, screen: Screen, history: List[str], writer: bool, limit: int,
+    written: Sequence[str] = (),
+) -> Tuple[str, Dict[str, Tuple[str, Dict[str, Any]]]]:
+    """The state and options for one question, within `limit` characters.
+
+    A window that fits is sent whole. In one that does not, the state stops
+    repeating the controls, and then the options lose the least useful ones:
+    unnamed controls, plain text, the menu bar, and then the last in the window.
+    A control whose name shares a word with the task is the last to go.
+    """
+    def size(options: Dict[str, Tuple[str, Dict[str, Any]]]) -> int:
+        return sum(len(key) + len(meaning) + 6 for key, (meaning, _) in options.items())
+
+    options = decision_options(task, screen, writer, None, written)
+    state = decision_state(screen, history)
+    if len(task) + len(state) + size(options) <= limit:
+        return state, options
+
+    words = {w for w in re.findall(r"\w+", task.lower()) if len(w) > 3}
+
+    def worth(element: Element) -> int:
+        if element.takes_text:
+            return 5
+        if not element.label:
+            return 0
+        if words & set(re.findall(r"\w+", element.label.lower())):
+            return 4
+        if element.role == "static text":
+            return 1
+        return 2 if element.role.startswith("menu bar") else 3
+
+    # The options get up to two thirds. The state has the rest.
+    share = max(limit - len(task), 0) * 2 // 3
+    ranked = sorted((e for e in screen.elements if e.enabled),
+                    key=lambda e: (-worth(e), e.number))
+    low, high = 0, len(ranked)
+    while low < high:  # the most controls whose options fit
+        middle = (low + high + 1) // 2
+        offered = {e.number for e in ranked[:middle]}
+        if size(decision_options(task, screen, writer, offered, written)) <= share:
+            low = middle
+        else:
+            high = middle - 1
+    options = decision_options(
+        task, screen, writer, {e.number for e in ranked[:low]}, written)
+    return compact_state(screen, history, limit - len(task) - size(options)), options
 
 
 # ── What the model may do ──────────────────────────────────────────────────
@@ -469,6 +636,17 @@ def tool_call(action: Dict[str, Any], screen: Screen, target: Dict[str, Any],
     raise ValueError(f"{kind} is not sent to the driver")
 
 
+def _is_address_bar(number: int, screen: Screen) -> bool:
+    """A browser's own address bar, where Return opens a page or searches.
+
+    Known by its exact name, and only when no other control has that name: a
+    page could give a field of its own the same one.
+    """
+    name = screen.elements[number - 1].label.strip().lower()
+    return name in ADDRESS_BARS and sum(
+        1 for e in screen.elements if e.label.strip().lower() == name) == 1
+
+
 def is_risky(action: Dict[str, Any], screen: Screen) -> bool:
     """Whether an action could lose work or reach other people.
 
@@ -482,6 +660,9 @@ def is_risky(action: Dict[str, Any], screen: Screen) -> bool:
     if kind == "click":
         return bool(RISKY.search(screen.elements[action["id"] - 1].label))
     if kind == "key":
+        if action["key"] in ("return", "enter") and not action["modifiers"] \
+                and action.get("id") and _is_address_bar(action["id"], screen):
+            return False
         return action["key"] in RISKY_KEYS and (
             "cmd" in action["modifiers"] or action["key"] in ("return", "enter")
         ) and not (action.get("id") and screen.elements[action["id"] - 1].role == "text area")
@@ -505,8 +686,8 @@ class Agent:
                  confirm: Optional[Callable[[str], bool]] = None,
                  log: Optional[Callable[[str], None]] = None, min_probability: float = 0.5,
                  writer: Any = None, allow_risky: bool = False, confirm_all: bool = False,
-                 max_elements: int = 150, bring_to_front: bool = False,
-                 picture_only: bool = False,
+                 max_elements: Optional[int] = None, bring_to_front: bool = False,
+                 picture_only: bool = False, max_request: int = MAX_REQUEST,
                  stop: Optional[Callable[[], bool]] = None):
         self.driver = driver
         self.model = model
@@ -522,8 +703,15 @@ class Agent:
         if screenshot:
             self.read.update(screenshot_format="jpeg", max_image_dimension=max_image_dimension)
         self.history_lines = history_lines
-        self.max_elements = max_elements
+        # A decisions request is cut by size, with the task in view, so the read
+        # itself can be wide. A chat model is shown every control that is kept.
+        wide = getattr(model, "api", "") == "systemone"
+        self.max_elements = max_elements or (DEEP_NODES if wide else 150)
+        self.reads_deeper = wide
         self.picture_only = picture_only
+        self.max_request = max_request
+        self.unsure_waits = 0
+        self.written: List[str] = []  # what the writer model worded in this run
         self.stop = stop
         self.dry_run = dry_run
         self.confirm = confirm
@@ -543,6 +731,11 @@ class Agent:
     def _switch(self, window_id: int) -> None:
         self.target["window_id"] = window_id
         self.read["window_id"] = window_id
+
+    def _has_controls(self, window_id: int) -> bool:
+        result = self.driver.call("get_window_state", dict(
+            self.read, window_id=window_id, include_screenshot=False))
+        return tool_ok(result) and bool((result.get("structuredContent") or {}).get("elements"))
 
     def _untried_window(self) -> Optional[int]:
         result = self.driver.call("list_windows", {"pid": self.target["pid"]})
@@ -575,8 +768,14 @@ class Agent:
         if self.known_windows is None:
             self.known_windows = set(windows) | {current}
             return None
-        fresh = [w for window_id, w in windows.items() if window_id not in self.known_windows]
-        self.known_windows |= set(windows)
+        # A list of suggestions under a field is a window too, with no title and
+        # no controls to read. It is left alone, and looked at again next time.
+        ignored = {window_id for window_id, w in windows.items()
+                   if window_id not in self.known_windows and not w.get("title")
+                   and not self._has_controls(window_id)}
+        fresh = [w for window_id, w in windows.items()
+                 if window_id not in self.known_windows and window_id not in ignored]
+        self.known_windows |= set(windows) - ignored
         if fresh:
             opened = min(fresh, key=lambda w: (w.get("z_index") is None, w.get("z_index") or 0))
             self.came_from.append(current)
@@ -621,12 +820,27 @@ class Agent:
                 self._switch(other)
                 return self.observe()
             raise Unreadable(str(state.get("degraded_reason") or "no controls")[:160])
+        if state.get("truncated") and self.reads_deeper and "max_elements" not in self.read:
+            self.read["max_elements"] = DEEP_NODES
+            return self.observe()
         screen = read_screen(result, self.max_elements)
         if self.picture_only:
             # For a window that draws its own controls: the list would be
             # empty or misleading, so the model works from the picture alone.
             screen.elements, screen.texts, screen.hidden = [], [], 0
+            screen.content = []
         return screen
+
+    def read_all(self, screen: Screen) -> Screen:
+        """The same window in full, or `screen` when that cannot be had."""
+        try:
+            result = self.driver.call("get_window_state", dict(
+                self.read, max_elements=ALL_NODES, timeout_ms=5_000, include_screenshot=False))
+        except DriverError:
+            return screen
+        state = result.get("structuredContent") or {}
+        return read_screen(result, ALL_NODES) if tool_ok(result) and state.get("elements") \
+            else screen
 
     def settle(self, action: Dict[str, Any], screen: Screen) -> Optional[str]:
         """After an action that tends to open a window, watch briefly for one.
@@ -670,20 +884,34 @@ class Agent:
         return text[:MAX_TYPED]
 
     def _decide_by_choice(self, screen: Screen) -> Dict[str, Any]:
-        options = decision_options(self.task, screen, writer=self.writer is not None)
         images = [f"data:{screen.image[0]};base64,{screen.image[1]}"] if screen.image else None
-        picked, scores = self.model.choose(
-            decision_state(screen, self.history),
-            f"Task: {spell_numbers(self.task)}\nWhich one action should be taken next?",
-            {option: meaning for option, (meaning, _) in options.items()}, images,
-        )
+        while True:
+            state, options = decision_request(
+                self.task, screen, self.history, self.writer is not None, self.max_request,
+                self.written,
+            )
+            try:
+                picked, scores = self.model.choose(
+                    state,
+                    f"Task: {spell_numbers(mark_typed(self.task, screen))}\n"
+                    "Which one action should be taken next?",
+                    {option: meaning for option, (meaning, _) in options.items()}, images,
+                )
+                break
+            except RuntimeError as error:
+                if not TOO_LARGE.search(str(error)) or self.max_request <= MIN_REQUEST:
+                    raise
+                # Kept for the rest of the run, so this is not paid every step.
+                self.max_request = max(self.max_request * 2 // 3, MIN_REQUEST)
         if picked is None:
             self.invalid += 1
             return {"action": "invalid", "error": "the reply named no offered option"}
         action = dict(options[picked][1])
         if picked in scores:
             action["probability"] = round(scores[picked], 4)
-            if scores[picked] < self.min_probability:
+            unsure = scores[picked] < self.min_probability
+            self.unsure_waits = self.unsure_waits + 1 if unsure and picked == "wait" else 0
+            if unsure and not 0 < self.unsure_waits <= MAX_UNSURE_WAITS:
                 # Its best option is a guess: say so instead of acting on it.
                 return {"action": "unsure", "probability": action["probability"],
                         "option": options[picked][0]}
@@ -693,7 +921,8 @@ class Agent:
                 self.invalid += 1
                 self.note("the writer model gave no text")
                 return {"action": "invalid", "error": "the writer model gave no text"}
-            action.update(action="type", text=text)
+            self.written.append(text)
+            action.update(action="type", text=text, composed=True)
         return action
 
     def decide(self, screen: Screen) -> Dict[str, Any]:
@@ -724,15 +953,18 @@ class Agent:
         # input went out and nothing confirmed its effect; a decisions model
         # read that word as "did not happen" and repeated finished steps.
         told = outcome if outcome == "confirmed" or not ok else "sent"
+        if action.get("composed"):
+            told += f" (all {len(action['text'].split())} words of the text the task asks for)"
         self.note(f"{words}: {told}")
         return {"ok": ok, "sent": True, "tool": tool, "outcome": outcome}
 
-    def wait_for_change(self, signature: Any, timeout_s: float) -> None:
+    def wait_for_change(self, signature: Any, timeout_s: float) -> bool:
         deadline = now_ns() + int(timeout_s * 1e9)
         while now_ns() < deadline:
             if self.observe().signature != signature:
-                return
+                return True
             time.sleep(0.05)
+        return False
 
     def _approved(self, words: str, risky: bool) -> Optional[str]:
         """None to go ahead, or the status that ends the run."""
@@ -752,6 +984,8 @@ class Agent:
         def finish(status: str, detail: str = "") -> Dict[str, Any]:
             outcome = {"status": status, "detail": detail, "steps": steps,
                        "invalid_replies": self.invalid}
+            if seen and seen[-1].cut_short and not self.picture_only:
+                seen[:] = [self.read_all(seen[-1])]
             if seen:
                 # What the window showed at the last look, for a caller that
                 # wants the result: a decisions model's done carries no answer.
@@ -759,7 +993,7 @@ class Agent:
                 # value, not among the labels.
                 outcome["window"] = {
                     "title": seen[-1].title,
-                    "text": [_clip(t) for t in seen[-1].texts[:20]],
+                    "text": seen[-1].content,
                     "fields": [{"name": e.describe(), "value": e.full[:MAX_TYPED]}
                                for e in seen[-1].elements if e.takes_text and e.value][:20],
                 }
@@ -784,7 +1018,11 @@ class Agent:
                     return finish("window_gone", "the window closed before the task was done")
                 return finish("error", str(error))
             observed = now_ns()
-            action = self.decide(screen)
+            try:
+                action = self.decide(screen)
+            except (RuntimeError, OSError) as error:
+                # The steps already taken are still worth reporting.
+                return finish("error", str(error))
             decided = now_ns()
             kind = action["action"]
             step = {
@@ -830,12 +1068,15 @@ class Agent:
             if invalid_run >= MAX_INVALID_REPLIES:
                 return finish("invalid_replies", str(action.get("error")))
             if kind == "wait":
-                if not self.history or self.history[-1] != "waited":
-                    self.note("waited")
                 try:
-                    self.wait_for_change(screen.signature, wait_s)
+                    changed = self.wait_for_change(screen.signature, wait_s)
                 except DriverError as error:
                     return finish("error", str(error))
+                # Said plainly, or a decisions model goes on waiting for a page
+                # that has already loaded.
+                words = "waited" if changed else "waited: the window is no longer changing"
+                if not self.history or self.history[-1] != words:
+                    self.note(words)
         return finish("max_steps", f"no result after {max_steps} steps")
 
 
@@ -962,10 +1203,11 @@ def resolve_target(driver: Driver, options: argparse.Namespace) -> Dict[str, Any
                 continue
     if not windows:
         raise SystemExit("no matching window; check --app and --window-title")
-    # Ordinary windows first, then on screen, then the frontmost.
+    # Ordinary windows first, then named ones (a window with no title is often a
+    # helper the app keeps hidden), then on screen, then the frontmost.
     windows.sort(key=lambda w: (
-        w.get("layer") != 0, not w.get("is_on_screen"), w.get("z_index") is None,
-        w.get("z_index") or 0,
+        w.get("layer") != 0, not w.get("title"), not w.get("is_on_screen"),
+        w.get("z_index") is None, w.get("z_index") or 0,
     ))
     chosen = windows[0]
     if len(windows) > 1:
@@ -1027,7 +1269,7 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--bring-to-front", action="store_true",
                         help="when a window cannot be read in the background, activate the app "
                              "(takes keyboard focus from what you are doing)")
-    parser.add_argument("--max-elements", type=int, default=150,
+    parser.add_argument("--max-elements", type=int,
                         help="most controls shown to the model per turn")
     parser.add_argument("--driver", default="cua-driver")
     parser.add_argument("--driver-args", default="mcp")

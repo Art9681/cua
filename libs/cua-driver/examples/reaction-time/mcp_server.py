@@ -46,8 +46,14 @@ TOOLS: List[Dict[str, Any]] = [
             "Do a task in one desktop application on the user's computer by operating its "
             "window: clicking controls, typing, pressing keys, using menus. Give the app's "
             "name and the task in plain words, with every detail needed, because the agent "
-            "sees only the task and the window. Put text that must be typed exactly in "
-            "double quotes. Returns when the task ends or needs approval. status is one of: "
+            "sees only the task and the window. Put ALL text to be typed in double quotes, "
+            "web addresses and searches included: the agent may be unable to type anything "
+            "else. It operates the window and cannot judge, summarize or report. For "
+            "research, ask for one page per call (for example: type "
+            "\"https://example.com/page\" into the address field, press Return, wait for the "
+            "page, then stop), then read the page's text in the result yourself. If the app "
+            "has several windows, name one with window_title. Returns when the task ends or "
+            "needs approval. status is one of: "
             "done (finished; detail holds any answer), failed (the agent judged it "
             "impossible), unsure (it stopped because it was not confident of the next "
             "step), needs_approval (it is waiting to send the risky action in "
@@ -441,7 +447,7 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, default=20,
                         help="steps for a task that does not say (default 20)")
     parser.add_argument("--min-probability", type=float, default=0.5)
-    parser.add_argument("--max-elements", type=int, default=150)
+    parser.add_argument("--max-elements", type=int)
     parser.add_argument("--post-action-wait", choices=["default", "none"], default="default")
     parser.add_argument("--cursor", choices=["default", "fast", "hidden"], default="fast")
     parser.add_argument("--bring-to-front", action="store_true",

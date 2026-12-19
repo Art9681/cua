@@ -412,7 +412,7 @@ class ChatClient:
                 text = response.read()
                 if response.status != 200:
                     raise RuntimeError(
-                        f"model endpoint returned {response.status}: {text[:200]!r}"
+                        f"model endpoint returned {response.status}: {text[:400]!r}"
                     )
                 return json.loads(text)
             except (http.client.HTTPException, ConnectionError, OSError):

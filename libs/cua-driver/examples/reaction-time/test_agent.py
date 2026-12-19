@@ -518,6 +518,15 @@ class Guard(unittest.TestCase):
         self.assertFalse(risky('{"action":"key","key":"return","id":4}'))
         self.assertFalse(risky('{"action":"key","key":"tab"}'))
 
+    def test_return_in_a_browsers_address_bar_opens_a_page(self) -> None:
+        bar = ("AXTextField", "smart search field")
+        key = {"action": "key", "key": "return", "id": 1, "modifiers": []}
+        self.assertFalse(agent.is_risky(key, controls(bar)))
+        # A page that copies the name, or a field that only resembles it, is asked about.
+        self.assertTrue(agent.is_risky(key, controls(bar, bar)))
+        self.assertTrue(agent.is_risky(key, controls(("AXTextField", "Address"))))
+        self.assertTrue(agent.is_risky(dict(key, modifiers=["cmd"]), controls(bar)))
+
     def test_a_risky_action_needs_someone_to_say_yes(self) -> None:
         click_submit = '{"action":"click","id":3}'
         for options, status, sent in (
@@ -558,6 +567,24 @@ class Windows(unittest.TestCase):
         self.assertEqual(runner.follow_windows(), 'that window closed; back in "Form"')
         runner.observe()
         self.assertEqual(form.read_windows[-1], 9)
+
+    def test_an_untitled_window_is_followed_only_if_it_has_controls(self) -> None:
+        for readable in (False, True):
+            with self.subTest(readable=readable):
+                form = FakeForm()
+                runner = agent.Agent(form, None, dict(TARGET), "t", "s")  # type: ignore
+                runner.follow_windows()
+                form.windows.insert(0, (12, ""))
+                original = form.call
+
+                def call(tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                    if tool == "get_window_state" and not readable:
+                        return {"structuredContent": {"elements": [], "degraded": True}}
+                    return original(tool, arguments)
+
+                form.call = call  # type: ignore
+                self.assertEqual(runner.follow_windows() is not None, readable)
+                self.assertEqual(runner.target["window_id"], 12 if readable else 9)
 
     def test_the_model_is_told_when_the_window_changes(self) -> None:
         form = FakeForm()
@@ -653,6 +680,165 @@ class FinalWindow(unittest.TestCase):
         self.assertEqual(outcome["status"], "done")
         self.assertIn({"name": 'text field "Name"', "value": "Ada"},
                       outcome["window"]["fields"])
+
+
+class LongText(unittest.TestCase):
+    def test_long_text_a_field_has_is_not_offered_for_it_again(self) -> None:
+        long = "Hi Sam,\n\nOur meeting's moved to Thursday at 3 pm. " + "More words here. " * 5
+        task = f'Type "{long}" and "ok" into the document'
+
+        def offered(value: str, written: Any = ()) -> List[str]:
+            screen = controls(("AXTextArea", "Body"), ("AXTextArea", "Notes"))
+            screen.elements[0].full = value
+            return list(agent.decision_options(task, screen, True, None, written))
+
+        self.assertIn("type_1_0", offered(""))
+        self.assertIn("type_1_0", offered(long[:90]))  # cut off, so not complete
+        curly = long.replace("'", "\u2019").replace("\n\n", "\n")
+        for value in (long, "before " + curly + " after"):
+            self.assertNotIn("type_1_0", offered(value))
+            self.assertIn("type_2_0", offered(value))  # the other field lacks it
+            self.assertIn("write_1", offered(value))
+            self.assertNotIn("write_1", offered(value, [long]))
+        screen = controls(("AXTextArea", "Body"))
+        self.assertEqual(agent.mark_typed(task, screen), task)
+        screen.elements[0].full = long
+        shown = agent.mark_typed(task, screen)
+        self.assertNotIn("\n", shown)
+        self.assertIn('already typed) and "ok" into', shown)
+        # Short text may be wanted twice, and the model can see it is there.
+        self.assertIn("type_1_1", offered("ok"))
+
+
+class RequestSize(unittest.TestCase):
+    ERROR = ("model endpoint returned 500: b'{\"error\":{\"code\":500,\"message\":\"input (4549 "
+             "tokens) is too large to process. increase the physical batch size (current batch "
+             "size: 4096)\",\"type\":\"server_error\"}}'")
+
+    @staticmethod
+    def browser(count: int = 130) -> agent.Screen:
+        specs: List[Any] = [("AXMenuBarItem", "File"), ("AXButton", ""),
+                            ("AXTextField", "Address")]
+        specs += [("AXStaticText", f"paragraph number {n} of a long page") for n in range(40)]
+        specs += [("AXLink", f"story number {n} with a fairly long headline") for n in range(count)]
+        specs.append(("AXLink", "Weekly release thread"))
+        return agent.read_screen({"structuredContent": {"elements": [
+            {"role": role, "label": label, "enabled": True, "element_token": f"s:{n}"}
+            for n, (role, label) in enumerate(specs)]}}, 400)
+
+    @staticmethod
+    def total(task: str, state: str, options: Dict[str, Any]) -> int:
+        return len(task) + len(state) + sum(len(k) + len(m) for k, (m, _) in options.items())
+
+    def test_a_window_that_fits_is_sent_as_before(self) -> None:
+        screen = controls(("AXButton", "7"), ("AXTextField", "Name"))
+        state, options = agent.decision_request("press 7", screen, ["x: sent"], False, 10_000)
+        self.assertEqual(state, agent.decision_state(screen, ["x: sent"]))
+        self.assertEqual(options, agent.decision_options("press 7", screen))
+
+    def test_a_large_window_is_cut_to_the_limit_and_keeps_what_matters(self) -> None:
+        screen, task = self.browser(), 'open the release thread, then type "abc"'
+        history = ['click link "a": sent']
+        for limit in (10_000, 6_000, 3_000):
+            with self.subTest(limit=limit):
+                state, options = agent.decision_request(task, screen, history, False, limit)
+                self.assertLessEqual(self.total(task, state, options), limit)
+                meanings = " ".join(m for m, _ in options.values())
+                self.assertIn("Weekly release thread", meanings)
+                self.assertIn('Type "abc" into the text field "Address"', meanings)
+                self.assertIn('1. click link "a": sent', state)
+                for needed in ("wait", "done", "fail", "scroll_down"):
+                    self.assertIn(needed, options)
+                for option, (meaning, action) in options.items():
+                    if option.startswith("click_"):
+                        self.assertIn(screen.elements[action["id"] - 1].label, meaning)
+
+    def refusing(self, above: int, error: str) -> Any:
+        case = self
+
+        class Server:
+            api = "systemone"
+            sizes: List[int] = []
+
+            def choose(self, state: str, instructions: str, criteria: Dict[str, str],
+                       images: Any = None) -> Any:
+                size = len(state) + len(instructions) + sum(
+                    len(k) + len(v) for k, v in criteria.items())
+                self.sizes.append(size)
+                if size > above:
+                    raise RuntimeError(error)
+                case.assertIn("done", criteria)
+                return "done", {"done": 0.9}
+
+        Server.sizes = []
+        return Server()
+
+    def test_a_request_the_server_finds_too_large_is_sent_again_smaller(self) -> None:
+        server = self.refusing(5_000, self.ERROR)
+        runner = agent.Agent(FakeForm(), server, TARGET, "t", "s")  # type: ignore
+        self.assertEqual(runner.decide(self.browser())["action"], "done")
+        self.assertGreater(len(server.sizes), 1)
+        tries = len(server.sizes)
+        runner.decide(self.browser())
+        self.assertEqual(len(server.sizes), tries + 1)  # the smaller limit is remembered
+
+    def test_a_cut_short_window_is_read_deeper_and_then_in_full(self) -> None:
+        class Page(FakeForm):
+            def __init__(self) -> None:
+                super().__init__()
+                self.asked: List[Any] = []
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                if tool != "get_window_state":
+                    return super().call(tool, arguments)
+                cap = arguments.get("max_elements", 250)
+                self.asked.append(cap)
+                return {"structuredContent": {"truncated": cap < 1500, "elements": [
+                    {"role": "AXStaticText", "label": f"post {n}", "enabled": True,
+                     "element_token": f"s:{n}"} for n in range(min(cap, 1500))]}}
+
+        page = Page()
+        outcome = agent.Agent(page, self.refusing(99_999, ""), TARGET, "t", "s",  # type: ignore
+                              ).run()
+        self.assertEqual(page.asked, [250, agent.DEEP_NODES, agent.ALL_NODES])
+        self.assertIn("post 1100", outcome["window"]["text"])
+        self.assertLessEqual(sum(map(len, outcome["window"]["text"])), agent.MAX_CONTENT)
+
+    def test_text_repeated_on_several_items_stays_with_each(self) -> None:
+        said = agent._content(["tip"], [
+            {"role": role, "label": label} for role, label in (
+                ("AXLink", "Post A"), ("AXStaticText", "Post A"), ("AXStaticText", "3 hours ago"),
+                ("AXStaticText", "|"), ("AXLink", "Post B"), ("AXStaticText", "3 hours ago"))])
+        self.assertEqual(said, ["Post A", "3 hours ago", "Post B", "3 hours ago", "tip"])
+
+    def test_an_uncertain_wait_waits_and_an_uncertain_click_stops(self) -> None:
+        for pick, count in (("wait", agent.MAX_UNSURE_WAITS + 1), ("done", 1)):
+            class Doubtful:
+                api = "systemone"
+
+                def choose(self, *_: Any) -> Any:
+                    return pick, {pick: 0.4}
+
+            runner = agent.Agent(FakeForm(), Doubtful(), TARGET, "t", "s")  # type: ignore
+            outcome = runner.run(wait_s=0.01)
+            self.assertEqual((outcome["status"], len(outcome["steps"])), ("unsure", count))
+            if pick == "wait":
+                self.assertEqual(runner.history, ["waited: the window is no longer changing"])
+
+    def test_other_errors_are_not_retried_and_retries_end(self) -> None:
+        for above, error, most in ((0, "model endpoint returned 500: b'out of memory'", 1),
+                                   (0, self.ERROR, 8)):
+            server = self.refusing(above, error)
+            outcome = agent.Agent(FakeForm(), server, TARGET, "t", "s").run()  # type: ignore
+            self.assertEqual(outcome["status"], "error")
+            self.assertIn("500", outcome["detail"])
+            self.assertLessEqual(len(server.sizes), most)
+
+    def test_the_result_carries_a_pages_text(self) -> None:
+        screen = self.browser()
+        self.assertIn("paragraph number 3 of a long page", screen.content)
+        self.assertIn("Weekly release thread", screen.content)
+        self.assertNotIn("File", screen.content)
 
 
 class HelperWindows(unittest.TestCase):
