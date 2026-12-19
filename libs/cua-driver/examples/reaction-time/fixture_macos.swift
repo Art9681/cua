@@ -9,6 +9,12 @@
 // Build: swiftc -O -swift-version 5 fixture_macos.swift -o reaction-fixture
 // Protocol: prints {"event":"ready",...}, waits for a line on stdin, runs the
 // trials, prints {"event":"done",...} and exits. Closing stdin ends it early.
+//
+// `--mode form` shows a small form instead (two text fields and a Submit
+// button) for a task with several steps. It prints "ready", then one
+// {"event":"submit","name":...,"city":...} with what the fields held when
+// Submit was pressed, then "done". It then shows "Submitted" and stays up
+// until stdin closes.
 
 import AppKit
 import Foundation
@@ -43,6 +49,7 @@ struct Options {
     var timeoutMs = 3000
     var seed: UInt64 = 1
     var floating = true
+    var form = false
 
     init(_ args: [String]) {
         var i = 1
@@ -62,6 +69,7 @@ struct Options {
             case "--timeout-ms": timeoutMs = Int(value())!
             case "--seed": seed = UInt64(value())!
             case "--level": floating = value() == "floating"
+            case "--mode": form = value() == "form"
             default: fatalError("unknown argument \(args[i])")
             }
             i += 1
@@ -242,8 +250,79 @@ final class Fixture: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The form task: two labelled text fields and a Submit button. What the
+/// fields hold when Submit is pressed is the outcome the caller checks.
+final class FormFixture: NSObject, NSApplicationDelegate {
+    let options: Options
+    var window: NSWindow!
+    var fields: [String: NSTextField] = [:]
+    let status = NSTextField(labelWithString: "")
+
+    init(_ options: Options) { self.options = options }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let size = NSSize(width: 340, height: 150)
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = NSPoint(x: screen.maxX - size.width - 40, y: screen.maxY - size.height - 80)
+        window = NSWindow(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Form fixture"
+        window.isReleasedWhenClosed = false
+        if options.floating { window.level = .floating }
+        let content = NSView(frame: NSRect(origin: .zero, size: size))
+        window.contentView = content
+
+        for (row, name) in ["Name", "City"].enumerated() {
+            let y = size.height - CGFloat(row + 1) * 40
+            let label = NSTextField(labelWithString: name)
+            label.frame = NSRect(x: 16, y: y, width: 60, height: 22)
+            content.addSubview(label)
+            let field = NSTextField(frame: NSRect(x: 84, y: y, width: 236, height: 24))
+            field.setAccessibilityLabel(name)
+            field.setAccessibilityIdentifier("field-\(name.lowercased())")
+            content.addSubview(field)
+            fields[name.lowercased()] = field
+        }
+        let submit = NSButton(title: "Submit", target: self, action: #selector(submitted(_:)))
+        submit.frame = NSRect(x: size.width - 116, y: 16, width: 100, height: 30)
+        submit.setAccessibilityIdentifier("submit")
+        content.addSubview(submit)
+        status.frame = NSRect(x: 16, y: 20, width: 200, height: 22)
+        content.addSubview(status)
+
+        window.orderFrontRegardless()
+        window.displayIfNeeded()
+        emit([
+            "event": "ready", "mode": "form",
+            "pid": Int(ProcessInfo.processInfo.processIdentifier),
+            "window_id": window.windowNumber, "t_ns": nowNs(),
+        ])
+        // The caller closing stdin (or dying) ends the fixture.
+        Thread.detachNewThread {
+            while readLine() != nil {}
+            exit(0)
+        }
+    }
+
+    @objc func submitted(_ sender: NSButton) {
+        // Take what is typed but not yet committed in the field being edited.
+        window.makeFirstResponder(nil)
+        emit([
+            "event": "submit", "name": fields["name"]!.stringValue,
+            "city": fields["city"]!.stringValue, "t_ns": nowNs(),
+        ])
+        // Stay up, showing the result, so the caller can see that it worked.
+        sender.isEnabled = false
+        status.stringValue = "Submitted"
+        window.displayIfNeeded()
+        emit(["event": "done", "t_ns": nowNs()])
+    }
+}
+
 let app = NSApplication.shared
-let fixture = Fixture(Options(CommandLine.arguments))
+let options = Options(CommandLine.arguments)
+let fixture: NSApplicationDelegate = options.form ? FormFixture(options) : Fixture(options)
 app.delegate = fixture
 // No Dock icon and no activation: the window just appears.
 app.setActivationPolicy(.accessory)

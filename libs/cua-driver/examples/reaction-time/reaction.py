@@ -178,12 +178,13 @@ def build_fixture() -> str:
 
 
 class Candidate:
-    """One thing the loop could click, and the click arguments that do it."""
+    """One thing the loop could do: a driver tool and its arguments."""
 
-    def __init__(self, id: str, label: str, arguments: Dict[str, Any]):
+    def __init__(self, id: str, label: str, arguments: Dict[str, Any], tool: str = "click"):
         self.id = id
         self.label = label
         self.arguments = arguments
+        self.tool = tool
 
 
 class Observation:
@@ -276,7 +277,7 @@ class PixelPolicy:
 
 
 POLLING = {"tree": TreePolicy, "pixels": PixelPolicy}
-POLICIES = ["tree", "pixels", "wait-step"]
+POLICIES = ["tree", "pixels", "wait-step", "agent"]
 
 
 # ── Deciding ───────────────────────────────────────────────────────────────
@@ -320,19 +321,21 @@ def parse_choice(reply: str, count: int) -> Optional[int]:
     return number - 1 if 1 <= number <= count else None
 
 
-class ModelDecider:
-    """Ask an OpenAI-compatible chat endpoint to pick one candidate by number.
+class ChatClient:
+    """An OpenAI-compatible chat endpoint over one kept-open HTTP connection.
 
-    The model sees only the candidates' labels. It cannot name a tool, an
-    argument or a coordinate: its answer is looked up in the caller's table.
-    One HTTP connection is kept open so each decision pays no new handshake.
+    The connection stays open so each request pays no new handshake. An API
+    key is read from the named environment variable and is only ever sent
+    over https or to this machine.
     """
 
     def __init__(self, url: str, model: str, key_env: Optional[str], extra: Dict[str, Any],
                  max_tokens: int, timeout_s: float = 30.0):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
-            raise SystemExit("--decide-url must be an http(s) base URL such as http://host:8000/v1")
+            raise SystemExit(
+                "the model URL must be an http(s) base URL such as http://host:8000/v1"
+            )
         self.path = parts.path.rstrip("/") + "/chat/completions"
         secure = parts.scheme == "https"
         factory = http.client.HTTPSConnection if secure else http.client.HTTPConnection
@@ -341,13 +344,12 @@ class ModelDecider:
         self.headers = {"Content-Type": "application/json"}
         key = os.environ.get(key_env) if key_env else None
         if key_env and not key:
-            raise SystemExit(f"--decide-key-env {key_env} is not set")
+            raise SystemExit(f"the API key variable {key_env} is not set")
         if key:
             if parts.scheme != "https" and parts.hostname not in ("127.0.0.1", "localhost", "::1"):
                 raise SystemExit("an API key is only sent over https or to this machine")
             self.headers["Authorization"] = f"Bearer {key}"
         self.body = dict({"model": model, "temperature": 0, "max_tokens": max_tokens}, **extra)
-        self.invalid = 0
 
     def _post(self, payload: bytes) -> Dict[str, Any]:
         for attempt in (0, 1):
@@ -357,7 +359,7 @@ class ModelDecider:
                 text = response.read()
                 if response.status != 200:
                     raise RuntimeError(
-                        f"decision endpoint returned {response.status}: {text[:200]!r}"
+                        f"model endpoint returned {response.status}: {text[:200]!r}"
                     )
                 return json.loads(text)
             except (http.client.HTTPException, ConnectionError, OSError):
@@ -368,8 +370,29 @@ class ModelDecider:
                     raise
         raise AssertionError("unreachable")
 
+    def complete(self, messages: List[Dict[str, Any]]) -> str:
+        """The assistant's reply text for these messages."""
+        reply = self._post(json.dumps(dict(self.body, messages=messages)).encode())
+        return (reply.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+
     def close(self) -> None:
         self.connection.close()
+
+
+class ModelDecider:
+    """Ask an OpenAI-compatible chat endpoint to pick one candidate by number.
+
+    The model sees only the candidates' labels. It cannot name a tool, an
+    argument or a coordinate: its answer is looked up in the caller's table.
+    """
+
+    def __init__(self, url: str, model: str, key_env: Optional[str], extra: Dict[str, Any],
+                 max_tokens: int, timeout_s: float = 30.0):
+        self.client = ChatClient(url, model, key_env, extra, max_tokens, timeout_s)
+        self.invalid = 0
+
+    def close(self) -> None:
+        self.client.close()
 
     def decide(self, observation: Observation) -> Optional[Candidate]:
         if not observation.candidates:
@@ -378,8 +401,7 @@ class ModelDecider:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": choice_prompt(observation.candidates)},
         ]
-        reply = self._post(json.dumps(dict(self.body, messages=messages)).encode())
-        text = (reply.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        text = self.client.complete(messages)
         index = parse_choice(text, len(observation.candidates))
         if index is None:
             if not re.fullmatch(r"\s*0\s*\.?\s*", text):
@@ -426,7 +448,7 @@ def run_polling(
         stats["decisions_ns"].append(act_start - obs_end)
         if choice is None:
             continue
-        result = driver.call("click", choice.arguments)
+        result = driver.call(choice.tool, choice.arguments)
         act_end = now_ns()
         attempts.append(
             {
@@ -598,6 +620,17 @@ def configure_cursor(driver: Driver, session: str, mode: str) -> None:
 
 
 def make_decider(options: argparse.Namespace) -> Any:
+    if options.policy == "agent":
+        # The whole agent in agent.py: its prompt, its model, its actions.
+        import agent
+
+        model, closers = agent.open_model(
+            options.decide_url, options.decide_model, options.decide_key_env,
+            options.decide_extra, options.decide_max_tokens or 200, options.decide_stub,
+        )
+        return agent.HarnessDecider(model, closers)
+    if options.decide_stub:
+        raise SystemExit("--decide-stub answers the agent's prompt, so it needs --policy agent")
     if not options.decide_url:
         return ReflexDecider(options.decide_ms)
     if options.policy != "tree":
@@ -606,7 +639,7 @@ def make_decider(options: argparse.Namespace) -> Any:
         raise SystemExit("--decide-url needs --decide-model")
     return ModelDecider(
         options.decide_url, options.decide_model, options.decide_key_env,
-        json.loads(options.decide_extra), options.decide_max_tokens,
+        json.loads(options.decide_extra), options.decide_max_tokens or 8,
     )
 
 
@@ -645,7 +678,10 @@ def run_once(options: argparse.Namespace) -> Dict[str, Any]:
             fixture.start()
             attempts, stats = run_wait_step(driver, fixture, base, action)
         else:
-            policy = POLLING[options.policy](base, action, options)
+            if options.policy == "agent":
+                policy = decider.policy(driver, base, options.post_action_wait)
+            else:
+                policy = POLLING[options.policy](base, action, options)
             policy.observe(driver)  # warm the capture plan and the tree walk
             fixture.start()
             attempts, stats = run_polling(policy, decider, driver, fixture)
@@ -665,10 +701,13 @@ def run_once(options: argparse.Namespace) -> Dict[str, Any]:
     trials = pair_trials(events, attempts)
     summary = summarize(trials, events, stats, options.warmup)
     summary["invalid_decisions"] = getattr(decider, "invalid", 0)
+    summary["stopped_decisions"] = getattr(decider, "stopped", 0)
     return {
         "config": {
             "policy": options.policy, "decide_ms": options.decide_ms,
-            "decide_model": options.decide_model if options.decide_url else None,
+            "decide_model": "stub" if options.decide_stub else (
+                options.decide_model if options.decide_url else None
+            ),
             "post_action_wait": options.post_action_wait, "cursor": options.cursor,
             "gap_ms": options.gap_ms, "trials": options.trials, "warmup": options.warmup,
             "seed": options.seed, "max_image_dimension": options.max_image_dimension,
@@ -722,8 +761,9 @@ def cell(value: Optional[float], width: int = 7) -> str:
 
 
 def print_table(rows: List[Tuple[str, Dict[str, Any]]]) -> None:
+    wide = max([40] + [len(label) for label, _ in rows])
     header = (
-        f"{'configuration':<40} {'hits':>7} {'false':>5} {'p50':>7} {'p90':>7} {'max':>7}"
+        f"{'configuration':<{wide}} {'hits':>7} {'false':>5} {'p50':>7} {'p90':>7} {'max':>7}"
         f" {'perceive':>8} {'decide':>7} {'act→hit':>7} {'tail':>7} {'poll':>6} {'hits/s':>6}"
     )
     print(header)
@@ -732,7 +772,7 @@ def print_table(rows: List[Tuple[str, Dict[str, Any]]]) -> None:
         s, stage = result["summary"], result["summary"]["stage_p50_ms"]
         rate = s["hits_per_second"]
         print(
-            f"{label:<40} {str(s['hits']) + '/' + str(s['trials']):>7} {s['false_clicks']:>5}"
+            f"{label:<{wide}} {str(s['hits']) + '/' + str(s['trials']):>7} {s['false_clicks']:>5}"
             f" {cell(s['reaction_ms']['p50'])} {cell(s['reaction_ms']['p90'])}"
             f" {cell(s['reaction_ms']['max'])} {cell(stage['perceive'], 8)}"
             f" {cell(stage['decide'])} {cell(stage['act_to_hit'])} {cell(stage['return_tail'])}"
@@ -741,11 +781,12 @@ def print_table(rows: List[Tuple[str, Dict[str, Any]]]) -> None:
         notes = [f"{s[key]} {text}" for key, text in (
             ("observe_errors", "failed observations"),
             ("invalid_decisions", "unparseable decisions"),
+            ("stopped_decisions", "times the model declared the task over"),
         ) if s.get(key)]
         if result["failed_actions"]:
             notes.append(f"{result['failed_actions']} refused actions")
         if notes:
-            print(f"{'':<40} note: {', '.join(notes)}")
+            print(f"{'':<{wide}} note: {', '.join(notes)}")
     print("\nAll times in ms. p50/p90/max: screen change to click landing, on the fixture's clock.")
     print("perceive: change until the observation showing it returned. act→hit: action call")
     print("start until the click landed. tail: wait after the landing until the call returned.")
@@ -768,7 +809,10 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     decide.add_argument("--decide-key-env", help="environment variable holding the API key")
     decide.add_argument("--decide-extra", default="{}",
                         help="JSON merged into the request body, e.g. to turn thinking off")
-    decide.add_argument("--decide-max-tokens", type=int, default=8)
+    decide.add_argument("--decide-max-tokens", type=int,
+                        help="reply length limit; default 8 for a number, 200 for the agent")
+    decide.add_argument("--decide-stub", action="store_true",
+                        help="with --policy agent: the bundled stand-in instead of a model")
     parser.add_argument("--trials", type=int, default=20, help="measured trials")
     parser.add_argument("--warmup", type=int, default=3, help="leading trials left out")
     parser.add_argument("--gap-ms", type=int, nargs=2, default=[300, 700], metavar=("MIN", "MAX"),
@@ -794,7 +838,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"running: {label}", file=sys.stderr)
             rows.append((label, run_once(run)))
     else:
-        decide = (f", {options.decide_model}" if options.decide_url
+        decide = (", stub model" if options.decide_stub
+                  else f", {options.decide_model}" if options.decide_url
                   else f", decide {options.decide_ms:g} ms" if options.decide_ms else "")
         label = options.label or (
             f"{options.policy}{decide}, wait {options.post_action_wait}, cursor {options.cursor}")

@@ -1,6 +1,6 @@
 # Reaction time: screen change to click
 
-This example measures one number for a Cua Driver loop: how long after the screen changes does a click land. A fixture window shows a target and timestamps both the moment it appeared and the moment a click reached it. The harness drives the fixture through Driver and reports the fixture's own figures, split into the stages a loop designer can change.
+This example holds a reaction-time harness and a small agent to run through it. The harness measures one number for a Cua Driver loop: how long after the screen changes does a click land. A fixture window shows a target and timestamps both the moment it appeared and the moment a click reached it. The harness drives the fixture through Driver and reports the fixture's own figures, split into the stages a loop designer can change.
 
 It is a caller-side experiment. Nothing changes in Driver's tools, defaults or timing.
 
@@ -23,6 +23,51 @@ python3 reaction.py --policy tree --post-action-wait none --cursor hidden
 
 To measure a different Driver build, pass `--driver /path/to/cua-driver`. Every run uses the same seed, so the targets and gaps are identical across builds and configurations.
 
+## The agent
+
+`agent.py` is a small working computer-use loop on Cua Driver. It works on one window: it reads the window's controls, shows them to an OpenAI-compatible chat model as a numbered list, and carries out the one action the model replies with, until the model says the task is done.
+
+Try it with no model. `--demo` runs a form task on the bundled fixture, and the fixture reports what it received. `--stub` answers with `stub_model.py`, a rule-following stand-in that is not a model:
+
+```sh
+python3 agent.py --demo --stub
+```
+
+```text
+step  1  observe     56 ms  decide      1 ms  act    917 ms  type "Ada Lovelace" into text field "Name": confirmed
+step  2  observe     13 ms  decide      1 ms  act    715 ms  type "London" into text field "City": confirmed
+step  3  observe      9 ms  decide      1 ms  act    942 ms  click button "Submit": unverifiable
+step  4  observe     10 ms  decide      1 ms  act      0 ms  done
+done  (4 steps, 2.67 s)
+PASS: the fixture received {'name': 'Ada Lovelace', 'city': 'London'}
+```
+
+Then the same task with a model, and a task of your own in an app's window:
+
+```sh
+python3 agent.py --demo --model-url http://127.0.0.1:8000/v1 --model my-model
+python3 agent.py --app TextEdit --task "Type hello into the document" \
+  --model-url http://127.0.0.1:8000/v1 --model my-model --confirm
+```
+
+- **The window.** `--app NAME` with an optional `--window-title TEXT`, or `--pid` with `--window-id`. An app with no Dock icon, such as the fixture, is found by `--pid` only.
+- **The model.** `--model-url` and `--model`, with `--model-key-env VAR` for an API key (sent only over HTTPS or to this machine) and `--model-extra '{"…":…}'` for extra request fields. `--screenshot` also sends the window's picture, for a vision model.
+- **Staying in control.** `--dry-run` shows the first action and sends nothing. `--confirm` asks before each action. `--max-steps` (default 20) bounds a run.
+- **Speed.** The Driver's defaults are kept, so an action takes 0.7 to 0.9 s here. `--post-action-wait none --cursor fast` removes most of that.
+
+The model can only reply with one of seven actions: `click`, `type`, `key`, `scroll`, `wait`, `done`, `fail`. Each names a control by its number in the current list. It cannot name a Driver tool, a process, a window or a coordinate, and a reply that is anything else sends nothing. Three such replies in a row end the run. Each driver result goes back to the model as a line of history.
+
+The agent sends real input to the window you name, and the window's text goes to the model endpoint you name. Text in the window is given to the model as content, with an instruction not to obey it; that reduces but does not remove the risk of a page steering the model, so use `--confirm` on windows that show content you do not trust.
+
+To measure the agent's reaction time, the harness runs it as a loop policy:
+
+```sh
+python3 reaction.py --policy agent --decide-stub --post-action-wait none --cursor hidden
+python3 reaction.py --policy agent --decide-url http://127.0.0.1:8000/v1 --decide-model my-model
+```
+
+With the stub, which decides in under 1 ms, the agent reacted in 96 ms p50 over 20 of 20 targets with the waits off, and 516 ms with the Driver's defaults (10 of 10). Those are the loop's cost around a model, with no model in it.
+
 ## What it reports
 
 | Column | Meaning |
@@ -43,6 +88,7 @@ To measure a different Driver build, pass `--driver /path/to/cua-driver`. Every 
 - `tree` reads the accessibility tree as fast as Driver answers and presses the target by element token.
 - `pixels` reads screenshots, finds the target by colour and clicks its position.
 - `wait-step` sends one `run_steps` call per target and lets Driver wait for the control by name.
+- `agent` runs the loop in `agent.py`: its prompt, its model and its actions, asked once per change of view.
 
 `tree` and `pixels` are reflexes that already know what to look for. They measure the floor under any model, not an agent.
 
@@ -58,7 +104,9 @@ python3 reaction.py --policy tree --post-action-wait none --cursor hidden \
   --decide-url http://127.0.0.1:8000/v1 --decide-model my-model
 ```
 
-The endpoint adapter is checked against a local stub only. No model has been run through it yet.
+- `--decide-stub`, with `--policy agent`, uses the bundled stand-in instead of a model.
+
+The endpoint adapter and the agent are checked against local stubs only. No model has been run through either yet.
 
 ## Baseline
 
@@ -92,6 +140,8 @@ What the rows show on this build:
 - One machine, one Driver version, macOS only. The numbers compare configurations on this host. They are not a certification of any platform.
 - About one screenshot read in 450 failed with `tool_invocation_failed` during development. The loop retries and reports the count as failed observations.
 - `--cursor hidden` applies the same two session settings as Driver's experimental realtime mode.
+- The agent acts through the accessibility tree only. It lists at most 150 controls and cannot click a position in a picture, so a window that exposes no controls (a canvas, a game) is out of its reach.
+- The agent's live checks are the two bundled fixtures. On other apps it has only been run read-only, with `--dry-run`.
 
 ## Fixture protocol
 
@@ -107,10 +157,12 @@ What the rows show on this build:
 
 `t_ns` is `CLOCK_MONOTONIC_RAW` in nanoseconds, the clock the harness reads. The target is a button labelled `GO` filled with pure magenta, and the same cell is never the target twice in a row. Closing stdin ends the fixture.
 
+The bundled fixture also has `--mode form`: a Name field, a City field and a Submit button. It writes `ready`, then `submit` with `name` and `city` as the fields held them when Submit was pressed, then `done`, and stays up showing "Submitted" until stdin closes.
+
 ## Offline checks
 
 ```sh
 python3 -m unittest discover -s libs/cua-driver/examples/reaction-time -p 'test_*.py' -v
 ```
 
-These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. They need no desktop, Driver or network.
+These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
