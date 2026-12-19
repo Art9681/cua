@@ -44,7 +44,8 @@ class FakeForm:
         self.calls.append((tool, dict(arguments)))
         if tool == "list_windows":
             return {"structuredContent": {"windows": [
-                {"window_id": window_id, "layer": 0, "title": title, "z_index": index,
+                {"window_id": window_id, "layer": 0, "title": title, "pid": 7,
+                 "z_index": len(self.windows) - index,  # the first is the frontmost
                  "bounds": {"width": 300, "height": 200}}
                 for index, (window_id, title) in enumerate(self.windows)]}}
         if tool == "get_window_state":
@@ -334,6 +335,347 @@ class Loop(unittest.TestCase):
         form = Electron()
         model = Scripted(typed, typed, click, typed, typed, '{"action":"done"}')
         self.assertEqual(self.agent(form, model).run()["status"], "done")
+
+    def test_a_general_error_is_not_called_a_refusal(self) -> None:
+        class Breaks(FakeForm):
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                return result if tool != "click" else {
+                    "isError": True, "content": [{"type": "text", "text": "timed out"}],
+                    "structuredContent": {"code": "tool_invocation_failed"}}
+
+        form = Breaks()
+        model = Scripted('{"action":"click","id":3}')
+        outcome = self.agent(form, model).run()
+        self.assertEqual((outcome["status"], len(outcome["steps"])),
+                         ("error", agent.MAX_REFUSALS))
+        self.assertIn("timed out", outcome["detail"])
+        self.assertIn("may still have happened: timed out", model.prompts[1][1]["content"])
+
+    def test_it_waits_for_a_reply_the_model_would_have_missed(self) -> None:
+        class Chat(FakeForm):
+            reads = 0
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool == "get_window_state" and self.submitted:
+                    self.reads += 1
+                    busy = self.reads < self.busy_reads
+                    result["structuredContent"]["elements"] += [
+                        {"role": "AXButton", "label": "Stop" if busy else "Voice",
+                         "element_token": "t:1"},
+                        {"role": "AXStaticText", "value": "part" if busy else "whole reply",
+                         "element_token": "t:2"}]
+                return result
+
+        replies = ('{"action":"click","id":3}', '{"action":"done"}')
+        task = 'Click "Submit". Wait until the reply is complete, then stop.'
+        for text, busy_reads, status, last in (
+            (task, 12, "done", "whole reply"),
+            (task, 10_000, "waiting", "part"),
+            ('Click "wait for the reply" and stop.', 12, "done", "part"),
+        ):
+            with self.subTest(status=status, last=last), \
+                    mock.patch.multiple(agent, QUIET_S=0.04, REPLY_S=0.4):
+                chat = Chat()
+                chat.busy_reads = busy_reads  # type: ignore
+                outcome = agent.Agent(chat, Scripted(*replies), TARGET, text, "s",  # type: ignore
+                                      allow_risky=True).run()
+                self.assertEqual(outcome["status"], status)
+                self.assertIn(last, outcome["window"]["text"])
+
+    def test_text_to_type_must_be_quoted_for_a_decisions_model(self) -> None:
+        for task, fine in (
+            ("In the text area, type exactly: first line\nthen press Return", False),
+            ('Use "Untitled 2". Then type these characters using the keyboard: hello', False),
+            ("Make a new document and type hello world", False),
+            ('Type "hello", press Return, then type: "there"', True),
+            ("Do not click anything and do not type anything. Wait for the reply.", True),
+            ("In Calculator, enter: 48 x 27", True),
+            ("Make a new document, then stop. Do not type in it.", True),
+            ("Open the file type: pdf menu", True),
+        ):
+            self.assertEqual(agent.unquoted_text(task) is None, fine, task)
+        form, model = FakeForm(), Scripted('{"action":"done"}')
+        model.api = "systemone"  # type: ignore
+        runner = agent.Agent(form, model, TARGET, "Type hello", "s")  # type: ignore
+        self.assertEqual((runner.run()["status"], form.calls), ("bad_task", []))
+        curly = agent.Agent(form, model, TARGET, "Type \u201chello\u201d", "s")  # type: ignore
+        self.assertIsNone(agent.unquoted_text(curly.task))
+
+    def test_text_is_sent_as_often_as_the_task_asks(self) -> None:
+        class Chat(FakeForm):
+            """Return sends what Name holds and empties it, unless it is slow."""
+
+            def __init__(self, keeps: bool = False) -> None:
+                super().__init__()
+                self.keeps, self.said = keeps, []  # type: ignore
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool == "press_key" and not self.keeps:
+                    self.said.append(self.values["Name"])  # type: ignore
+                    self.values["Name"] = ""
+                return result
+
+        class Eager:
+            """Types whenever that is offered, else presses Return, else is done."""
+
+            api, typed = "systemone", False
+
+            def choose(self, _state: str, _question: str, options: Dict[str, str],
+                       _images: Any = None) -> Any:
+                pick = next((k for k in options if k.startswith("type_1")), "done")
+                if self.typed:
+                    pick = "key_1_return"
+                self.typed = pick.startswith("type")
+                return pick, {pick: 0.9}
+
+        long = "word " * 30 + "end"
+        for task, sends in (
+            (f'Type "{long}" and press Return. Do not send it twice.', 1),
+            ('Type "hi" and press Return.', 1),
+            ('Type "hi", press Return, type "hi", press Return.', 2),
+            ('Type "hi", press Return, then type "hi" again and press Return again.', 2),
+            ('Type "hi" and press Return, 3 times.', 3),
+            ('Type "hi" and press Return twice.', 2),
+        ):
+            with self.subTest(task[:40]):
+                chat = Chat()
+                outcome = agent.Agent(chat, Eager(), TARGET, task, "s",  # type: ignore
+                                      allow_risky=True).run(9)
+                self.assertEqual(len(chat.said), sends)  # type: ignore
+                self.assertEqual(outcome["status"], "done")
+                self.assertEqual(len(outcome["sent"]), 1)
+        # Quoted twice: not offered for a field that has it, only for another.
+        form = FakeForm()
+        form.values["Name"] = "hi"
+        options = agent.decision_options('Type "hi", Return, type "hi", Return', screen_of(form))
+        self.assertEqual([k for k in options if k.startswith("type")], ["type_2_0"])
+        # All sent: neither Return in an emptied box nor the button is offered.
+        form.values["Name"] = ""
+        options = agent.decision_options('Type "hi", Return', screen_of(form), gone={"hi"})
+        self.assertFalse([k for k in options if k.startswith(("type", "key_1", "key_2", "click"))])
+        # What was typed and is still there has not been sent.
+        runner = agent.Agent(Chat(True), Eager(), TARGET, 'Type "hi", Return', "s",  # type: ignore
+                             allow_risky=True)
+        runner.run(4)
+        self.assertEqual(runner.gone, set())
+
+    def test_text_that_stays_in_a_document_is_typed_as_often_as_asked(self) -> None:
+        class Document(FakeForm):
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool == "press_key":
+                    self.values["Name"] += "\n"
+                return result
+
+        class Restless:
+            """Never content: Return after text, text after Return, while offered."""
+
+            api, last = "systemone", "type"
+
+            def choose(self, _state: str, _question: str, options: Dict[str, str],
+                       _images: Any = None) -> Any:
+                order = ("key_1", "type_1") if self.last == "type" else ("type_1", "key_1")
+                pick = next((k for start in order for k in options if k.startswith(start)), "done")
+                self.last = "type" if pick.startswith("type") else "key"
+                return pick, {pick: 0.9}
+
+        for task, text in (
+            ('Press Return, type "gamma", then stop.', "alpha\ngamma"),
+            ('Press Return, type "b", press Return, type "c".', "alpha\nb\nc"),
+            ('Press Return, type "ha" 2 times.', None),  # a number: Return is not limited
+        ):
+            with self.subTest(task):
+                form = Document()
+                form.values["Name"] = "alpha"
+                outcome = agent.Agent(form, Restless(), TARGET, task, "s",  # type: ignore
+                                      allow_risky=True).run(12)
+                if text is None:
+                    self.assertEqual(form.values["Name"].count("ha"), 1 + 2)
+                else:
+                    self.assertEqual((outcome["status"], form.values["Name"]), ("done", text))
+
+    def test_a_guess_after_everything_was_sent_is_done(self) -> None:
+        class Chat(FakeForm):
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool == "press_key":
+                    self.values["Name"] = ""
+                return result
+
+        class Guesses:
+            api = "systemone"
+
+            def __init__(self, then: str) -> None:
+                self.picks = [("type_1_2", 0.9), ("key_1", 0.9), (then, 0.4)]
+
+            def choose(self, _state: str, _question: str, options: Dict[str, str],
+                       _images: Any = None) -> Any:
+                start, score = self.picks.pop(0)
+                pick = next(k for k in options if k.startswith(start))
+                return pick, {pick: score}
+
+        # "Name" and "Form" are names in the window, not more text to type.
+        task = 'In the "Name" box of "Form", type "hi" and press Return.'
+        for then, status in (("done", "done"), ("wait", "done"), ("fail", "unsure")):
+            runner = agent.Agent(Chat(), Guesses(then), TARGET, task, "s",  # type: ignore
+                                 allow_risky=True)
+            if then == "wait":  # a few uncertain waits are allowed first
+                runner.model.picks += [("wait", 0.4)] * agent.MAX_UNSURE_WAITS
+            self.assertEqual(runner.run()["status"], status, then)
+
+    def test_a_mail_body_is_typed_into_cleared_and_not_typed_twice(self) -> None:
+        class Mail:
+            """A subject field and a body that is a page, which reports nothing back."""
+
+            def __init__(self) -> None:
+                self.body, self.calls, self.focused = "", [], False  # type: ignore
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                if tool == "list_windows":
+                    return {"structuredContent": {"windows": []}}
+                if tool == "get_window_state":
+                    said = [{"role": "AXStaticText", "value": line, "element_index": 10 + n,
+                             "parent_index": 2, "element_token": f"t:{n}"}
+                            for n, line in enumerate(self.body.split("\n")) if line]
+                    return {"structuredContent": {"elements": [
+                        {"role": "AXTextField", "label": "Subject:", "value": "News",
+                         "element_index": 1, "element_token": "s:1"},
+                        {"role": "AXWebArea", "label": "message body", "element_index": 2,
+                         "actions": ["AXShowWritingTools"], "element_token": "s:2"}] + said}}
+                self.calls.append((tool, dict(arguments)))
+                if arguments.get("element_token") == "s:2":
+                    if tool == "click":
+                        self.focused = True
+                    elif not self.focused:
+                        return {"isError": True, "structuredContent": {
+                            "code": "target_focus_unconfirmed", "effect": "refused"}}
+                    elif tool == "type_text":
+                        self.body = "" if self.selected else self.body  # type: ignore
+                        self.body += arguments["text"]
+                    elif arguments.get("key") == "delete" and self.selected:  # type: ignore
+                        self.body = ""
+                    self.selected = arguments.get("key") == "a"
+                return {"structuredContent": {"effect": "unverifiable"}}
+
+        class Keen:
+            api = "systemone"
+
+            def __init__(self, *starts: str) -> None:
+                self.starts = starts
+
+            def choose(self, _state: str, _question: str, options: Dict[str, str],
+                       _images: Any = None) -> Any:
+                pick = next((k for start in self.starts for k in options
+                             if k.startswith(start)), "done")
+                return pick, {pick: 0.9}
+
+        text = "Top stories:\n1. one\n2. two"
+        mail = Mail()
+        screen = agent.read_screen(mail.call("get_window_state", {}))
+        options = agent.decision_options(f'Type "{text}"', screen)
+        # Several lines go into the body only, never into the one-line subject.
+        self.assertEqual([k for k in options if k.startswith("type")], ["type_2_0"])
+        typing = f'Type "{text}"'
+        outcome = agent.Agent(mail, Keen("type"), TARGET, typing, "s").run(6)  # type: ignore
+        self.assertEqual((outcome["status"], mail.body), ("done", text))
+        self.assertEqual(outcome["window"]["fields"][1]["value"], text)
+        task = "Delete all the text in the message body."
+        cleared = agent.Agent(mail, Keen("clear_2"), TARGET, task, "s").run(4)  # type: ignore
+        self.assertEqual(cleared["status"], "done")
+        self.assertEqual(mail.body, "")
+        # A page that shows nothing of what was typed is still typed into once.
+        mute = Mail()
+        mute.focused = True
+        original = mute.call
+        mute.call = lambda tool, a: original(  # type: ignore
+            tool, a) if tool != "type_text" else {"structuredContent": {"effect": "unverifiable"}}
+        agent.Agent(mute, Keen("type"), TARGET, f'Type "{text}"', "s").run(6)  # type: ignore
+        self.assertEqual(sum(tool == "type_text" for tool, _ in mute.calls), 0)
+
+    def test_a_named_button_disabled_in_the_background_is_woken(self) -> None:
+        class Mail:
+            def __init__(self) -> None:
+                self.front, self.calls = False, []  # type: ignore
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                self.calls.append((tool, dict(arguments)))
+                if tool == "list_apps":
+                    return {"structuredContent": {"apps": [{"active": True, "pid": 77}]}}
+                if tool == "bring_to_front":
+                    self.front = arguments["pid"] != 77
+                if tool == "get_window_state":
+                    return {"structuredContent": {"elements": [
+                        {"role": "AXButton", "label": "Send", "enabled": self.front,
+                         "element_index": 1, "element_token": "s:1"}]}}
+                return {"structuredContent": {"effect": "confirmed", "windows": []}}
+
+        mail = Mail()
+        click = '{"action":"click","id":1}'
+        outcome = agent.Agent(mail, Scripted(click, '{"action":"done"}'), TARGET,  # type: ignore
+                              "Click the Send button", "s", bring_to_front=True,
+                              allow_risky=True).run(3)
+        self.assertEqual(outcome["status"], "done")
+        self.assertIn(("click", "s:1"), [(t, a.get("element_token")) for t, a in mail.calls])
+        # The app that was in front gets the screen back.
+        self.assertEqual(mail.calls[-1], ("bring_to_front", {"pid": 77}))
+
+    def test_a_named_button_that_is_disabled_is_reported(self) -> None:
+        class Mail:
+            def call(self, tool: str, _arguments: Dict[str, Any]) -> Dict[str, Any]:
+                if tool == "get_window_state":
+                    return {"structuredContent": {"elements": [
+                        {"role": "AXButton", "label": "Send", "enabled": False,
+                         "element_index": 1, "element_token": "s:1"}]}}
+                return {"structuredContent": {"windows": []}}
+
+        outcome = agent.Agent(Mail(), Scripted('{"action":"fail"}'), TARGET,  # type: ignore
+                              "Click the Send button", "s").run(2)
+        self.assertEqual(outcome["disabled"], ['button "Send"'])
+
+    def test_the_same_click_with_no_change_ends_the_run(self) -> None:
+        form = FakeForm()
+        form.values["Name"] = "x"
+        click = '{"action":"click","id":1}'
+        outcome = agent.Agent(form, Scripted(click), TARGET, "Click it", "s",  # type: ignore
+                              allow_risky=True).run(10)
+        self.assertEqual((outcome["status"], sum(t == "click" for t, _ in form.calls)),
+                         ("repeating", agent.MAX_SAME_KEY))
+
+    def test_what_the_task_says_not_to_do_is_not_taken_as_asked(self) -> None:
+        for task, waits in (("Send it. Do not wait for Claude's reply.", False),
+                            ("Send it; don\u2019t wait until the reply is complete", False),
+                            ("Do not click anything. Wait until the reply is complete.", True)):
+            self.assertEqual(bool(agent.AWAITS.search(agent.asked_for(task))), waits, task)
+
+    def test_the_same_key_is_not_pressed_without_end(self) -> None:
+        press = '{"action":"key","key":"return","id":1}'
+        for task, status, sent in (("Press Return", "repeating", agent.MAX_SAME_KEY),
+                                   ("Press Return 6 times", "max_steps", 6)):
+            form = FakeForm()
+            outcome = agent.Agent(form, Scripted(press), TARGET, task, "s",  # type: ignore
+                                  allow_risky=True).run(max_steps=6)
+            self.assertEqual((outcome["status"], sum(t == "press_key" for t, _ in form.calls)),
+                             (status, sent))
+
+    def test_the_result_says_what_is_new_in_the_window(self) -> None:
+        class Chat(FakeForm):
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool == "get_window_state":
+                    said = ["Chats", "ok", "Monday"] + (["ok", "reply"] if self.submitted else [])
+                    result["structuredContent"]["elements"] += [
+                        {"role": "AXStaticText", "value": line, "element_token": f"t:{n}"}
+                        for n, line in enumerate(said)]
+                    result["structuredContent"]["observations"] = []
+                return result
+
+        outcome = self.agent(Chat(), Scripted(
+            '{"action":"click","id":3}', '{"action":"done"}')).run()
+        self.assertEqual(outcome["window"]["new"], ["ok", "reply"])
+        self.assertEqual(agent.new_lines(["a", "b"], ["c", "d", "e"]), [])
 
     def test_text_is_replaced_only_when_the_task_asks(self) -> None:
         form = FakeForm()
@@ -769,6 +1111,30 @@ class Windows(unittest.TestCase):
         self.assertEqual(runner.follow_windows(), 'that window closed; back in "Form"')
         runner.observe()
         self.assertEqual(form.read_windows[-1], 9)
+
+    def test_the_frontmost_window_is_chosen(self) -> None:
+        form = FakeForm()
+        form.windows = [(12, "Untitled 2"), (9, "Untitled")]
+        options = agent.parse(["--app", "Form", "--stub", "--task", "t"])
+        self.assertEqual(agent.resolve_target(form, options)["window_id"], 12)  # type: ignore
+
+    def test_an_open_window_brought_forward_is_followed(self) -> None:
+        screen = controls(("AXMenuItem", "Untitled 2"), ("AXMenuItem", "Bold"))
+        for start, end, item, window in (
+            ([9, 12], [12, 9], 1, 12),  # it came forward
+            ([12, 9], [12, 9], 1, 12),  # it already was in front, and is the one named
+            ([12, 9], [12, 9], 2, 9),   # another menu item, with a second window in front
+            ([9, 12], [9, 12], 2, 9),
+        ):
+            with self.subTest(start=start, end=end, item=item):
+                names = {9: "Form", 12: "Untitled 2"}
+                form = FakeForm()
+                form.windows = [(w, names[w]) for w in start]
+                runner = agent.Agent(form, None, dict(TARGET), "t", "s")  # type: ignore
+                runner.follow_windows()
+                form.windows = [(w, names[w]) for w in end]
+                runner.settle({"action": "click", "id": item}, screen)
+                self.assertEqual(runner.target["window_id"], window)
 
     def test_an_untitled_window_is_followed_only_if_it_has_controls(self) -> None:
         for readable in (False, True):

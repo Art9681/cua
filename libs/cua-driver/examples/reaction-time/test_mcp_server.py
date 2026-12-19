@@ -89,6 +89,28 @@ class Protocol(unittest.TestCase):
 
 
 class Running(unittest.TestCase):
+    def test_what_was_sent_is_said_even_when_the_run_ends_unsure(self) -> None:
+        result = Harness(lambda _a, _h: {"status": "unsure", "sent": ["hello"]}).call(
+            "run_task", TASK)
+        self.assertIn('already sent, do not send it again: "hello"', result["content"][0]["text"])
+
+    def test_a_disabled_button_is_said(self) -> None:
+        result = Harness(lambda _a, _h: {
+            "status": "unsure", "disabled": ['button "Send"']}).call("run_task", TASK)
+        self.assertIn('button "Send" is there but disabled', result["content"][0]["text"])
+
+    def test_text_that_appeared_comes_first(self) -> None:
+        window = {"title": "Chat", "text": ["Sidebar", "old", "reply"], "new": ["reply"]}
+        result = Harness(lambda _a, _h: {"status": "done", "window": window}).call(
+            "run_task", TASK)
+        text = result["content"][0]["text"]
+        self.assertLess(text.index("NEW text"), text.index("all text in the window"))
+        self.assertIn("started:\n  reply\nall text", text)
+        window.pop("new")
+        result = Harness(lambda _a, _h: {"status": "done", "window": window}).call(
+            "run_task", TASK)
+        self.assertNotIn("NEW text", result["content"][0]["text"])
+
     def test_a_task_runs_and_reports_its_steps(self) -> None:
         def script(arguments: Dict[str, Any], hooks: mcp_server.Hooks) -> Dict[str, Any]:
             hooks.log('step  1  type "hi" into text area: confirmed')
