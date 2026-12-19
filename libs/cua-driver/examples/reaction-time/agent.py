@@ -453,7 +453,8 @@ class HarnessDecider:
 
 
 def open_model(url: Optional[str], model: Optional[str], key_env: Optional[str], extra: str,
-               max_tokens: int, stub: bool) -> Tuple[Any, List[Callable[[], None]]]:
+               max_tokens: int, stub: bool,
+               api: str = "chat") -> Tuple[Any, List[Callable[[], None]]]:
     """A chat client for the endpoint, or for the bundled stub, and how to close it."""
     closers: List[Callable[[], None]] = []
     if stub:
@@ -466,7 +467,7 @@ def open_model(url: Optional[str], model: Optional[str], key_env: Optional[str],
         url, model, key_env = server.url, "stub", None
     if not url or not model:
         raise SystemExit("the agent needs a model: a URL and model name, or the stub")
-    client = ChatClient(url, model, key_env, json.loads(extra), max_tokens)
+    client = ChatClient(url, model, key_env, json.loads(extra), max_tokens, api=api)
     closers.insert(0, client.close)
     return client, closers
 
@@ -531,6 +532,8 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     model = parser.add_argument_group("the model")
     model.add_argument("--model-url", help="OpenAI-compatible base URL, e.g. http://host:8000/v1")
     model.add_argument("--model", help="model name to request")
+    model.add_argument("--model-api", choices=reaction.APIS, default="chat",
+                       help="chat: /chat/completions (default); responses: /responses")
     model.add_argument("--model-key-env", help="environment variable holding the API key")
     model.add_argument("--model-extra", default="{}",
                        help="JSON merged into the request body, e.g. to turn thinking off")
@@ -560,7 +563,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     options = parse(argv)
     model, closers = open_model(
         options.model_url, options.model, options.model_key_env, options.model_extra,
-        options.max_tokens, options.stub,
+        options.max_tokens, options.stub, options.model_api,
     )
     fixture = None
     driver = None

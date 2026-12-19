@@ -285,6 +285,62 @@ class Loop(unittest.TestCase):
         self.assertEqual(form.values["City"], "xxxx")
 
 
+class ResponsesApi(unittest.TestCase):
+    def test_messages_become_instructions_and_typed_input(self) -> None:
+        result = {"structuredContent": {"elements": []},
+                  "content": [{"type": "image", "mimeType": "image/jpeg", "data": "QUJD"}]}
+        messages = agent.build_messages("t", agent.read_screen(result), [])
+        body = reaction.responses_request(messages)
+        self.assertEqual(body["instructions"], agent.SYSTEM_PROMPT)
+        (user,) = body["input"]
+        self.assertEqual(user["role"], "user")
+        self.assertEqual(user["content"][0]["type"], "input_text")
+        self.assertEqual(
+            user["content"][1],
+            {"type": "input_image", "image_url": "data:image/jpeg;base64,QUJD"},
+        )
+
+    def test_reply_text_skips_reasoning_and_refusals(self) -> None:
+        reply = {"output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "hmm"}]},
+            {"type": "message", "content": [
+                {"type": "output_text", "text": '{"action":'},
+                {"type": "refusal", "refusal": "no"},
+                {"type": "output_text", "text": '"wait"}'},
+            ]},
+        ]}
+        self.assertEqual(reaction.responses_text(reply), '{"action":"wait"}')
+        self.assertEqual(reaction.responses_text({"status": "incomplete"}), "")
+
+    def test_the_form_task_runs_over_the_responses_route(self) -> None:
+        stub = StubModel()
+        self.addCleanup(stub.close)
+        client = reaction.ChatClient(
+            stub.url, "stub", None, {"temperature": None, "store": False}, 8, api="responses"
+        )
+        self.addCleanup(client.close)
+        form = FakeForm()
+        outcome = agent.Agent(form, client, TARGET, agent.FORM_TASK, "s").run()  # type: ignore
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(form.submitted, agent.FORM_EXPECTED)
+        self.assertEqual(set(stub.paths), {"/v1/responses"})
+        sent = stub.requests[0]
+        self.assertEqual(sent["instructions"], agent.SYSTEM_PROMPT)
+        self.assertEqual(sent["max_output_tokens"], 16)
+        self.assertEqual(sent["store"], False)
+        for absent in ("messages", "max_tokens", "temperature"):
+            self.assertNotIn(absent, sent)
+
+    def test_chat_stays_the_default_route(self) -> None:
+        stub = StubModel()
+        self.addCleanup(stub.close)
+        client = reaction.ChatClient(stub.url, "stub", None, {}, 200)
+        self.addCleanup(client.close)
+        client.complete(agent.build_messages(agent.FORM_TASK, screen_of(FakeForm()), []))
+        self.assertEqual(stub.paths, ["/v1/chat/completions"])
+        self.assertEqual(stub.requests[0]["max_tokens"], 200)
+
+
 class Harness(unittest.TestCase):
     def test_the_decide_slot_returns_the_agents_call(self) -> None:
         form = FakeForm()

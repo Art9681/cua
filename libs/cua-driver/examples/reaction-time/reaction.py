@@ -321,22 +321,60 @@ def parse_choice(reply: str, count: int) -> Optional[int]:
     return number - 1 if 1 <= number <= count else None
 
 
-class ChatClient:
-    """An OpenAI-compatible chat endpoint over one kept-open HTTP connection.
+APIS = ["chat", "responses"]
 
+
+def responses_request(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Chat-style messages as the Responses API's `instructions` and `input`."""
+    body: Dict[str, Any] = {"input": []}
+    for message in messages:
+        content = message["content"]
+        if message["role"] == "system" and isinstance(content, str):
+            body["instructions"] = content
+            continue
+        if isinstance(content, list):
+            content = [
+                {"type": "input_image", "image_url": part["image_url"]["url"]}
+                if part.get("type") == "image_url"
+                else {"type": "input_text", "text": part.get("text", "")}
+                for part in content
+            ]
+        body["input"].append({"role": message["role"], "content": content})
+    return body
+
+
+def responses_text(reply: Dict[str, Any]) -> str:
+    """The text of a Responses API reply: its message items, not its reasoning."""
+    return "".join(
+        part.get("text") or ""
+        for item in reply.get("output") or [] if item.get("type") == "message"
+        for part in item.get("content") or [] if part.get("type") == "output_text"
+    )
+
+
+class ChatClient:
+    """An OpenAI-compatible model endpoint over one kept-open HTTP connection.
+
+    `api` picks the wire format: "chat" posts to `/chat/completions`,
+    "responses" to `/responses`. Callers pass chat-style messages either way.
     The connection stays open so each request pays no new handshake. An API
     key is read from the named environment variable and is only ever sent
-    over https or to this machine.
+    over https or to this machine. A null in `extra` drops that field from
+    the request, for a model that refuses it (`{"temperature": null}`).
     """
 
     def __init__(self, url: str, model: str, key_env: Optional[str], extra: Dict[str, Any],
-                 max_tokens: int, timeout_s: float = 30.0):
+                 max_tokens: int, timeout_s: float = 30.0, api: str = "chat"):
+        if api not in APIS:
+            raise SystemExit(f"the model API must be one of {APIS}")
+        self.api = api
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise SystemExit(
                 "the model URL must be an http(s) base URL such as http://host:8000/v1"
             )
-        self.path = parts.path.rstrip("/") + "/chat/completions"
+        route = "/responses" if api == "responses" else "/chat/completions"
+        self.path = parts.path.rstrip("/") + route
         secure = parts.scheme == "https"
         factory = http.client.HTTPSConnection if secure else http.client.HTTPConnection
         self._connect = lambda: factory(parts.netloc, timeout=timeout_s)
@@ -349,7 +387,13 @@ class ChatClient:
             if parts.scheme != "https" and parts.hostname not in ("127.0.0.1", "localhost", "::1"):
                 raise SystemExit("an API key is only sent over https or to this machine")
             self.headers["Authorization"] = f"Bearer {key}"
-        self.body = dict({"model": model, "temperature": 0, "max_tokens": max_tokens}, **extra)
+        # The Responses API names the limit differently and refuses one under 16.
+        limit = {"max_output_tokens": max(max_tokens, 16)} if api == "responses" else {
+            "max_tokens": max_tokens
+        }
+        body = dict({"model": model, "temperature": 0}, **limit)
+        body.update(extra)
+        self.body = {key: value for key, value in body.items() if value is not None}
 
     def _post(self, payload: bytes) -> Dict[str, Any]:
         for attempt in (0, 1):
@@ -372,6 +416,9 @@ class ChatClient:
 
     def complete(self, messages: List[Dict[str, Any]]) -> str:
         """The assistant's reply text for these messages."""
+        if self.api == "responses":
+            payload = dict(self.body, **responses_request(messages))
+            return responses_text(self._post(json.dumps(payload).encode()))
         reply = self._post(json.dumps(dict(self.body, messages=messages)).encode())
         return (reply.get("choices") or [{}])[0].get("message", {}).get("content") or ""
 
@@ -387,8 +434,8 @@ class ModelDecider:
     """
 
     def __init__(self, url: str, model: str, key_env: Optional[str], extra: Dict[str, Any],
-                 max_tokens: int, timeout_s: float = 30.0):
-        self.client = ChatClient(url, model, key_env, extra, max_tokens, timeout_s)
+                 max_tokens: int, timeout_s: float = 30.0, api: str = "chat"):
+        self.client = ChatClient(url, model, key_env, extra, max_tokens, timeout_s, api)
         self.invalid = 0
 
     def close(self) -> None:
@@ -627,6 +674,7 @@ def make_decider(options: argparse.Namespace) -> Any:
         model, closers = agent.open_model(
             options.decide_url, options.decide_model, options.decide_key_env,
             options.decide_extra, options.decide_max_tokens or 200, options.decide_stub,
+            options.decide_api,
         )
         return agent.HarnessDecider(model, closers)
     if options.decide_stub:
@@ -640,6 +688,7 @@ def make_decider(options: argparse.Namespace) -> Any:
     return ModelDecider(
         options.decide_url, options.decide_model, options.decide_key_env,
         json.loads(options.decide_extra), options.decide_max_tokens or 8,
+        api=options.decide_api,
     )
 
 
@@ -708,6 +757,7 @@ def run_once(options: argparse.Namespace) -> Dict[str, Any]:
             "decide_model": "stub" if options.decide_stub else (
                 options.decide_model if options.decide_url else None
             ),
+            "decide_api": options.decide_api,
             "post_action_wait": options.post_action_wait, "cursor": options.cursor,
             "gap_ms": options.gap_ms, "trials": options.trials, "warmup": options.warmup,
             "seed": options.seed, "max_image_dimension": options.max_image_dimension,
@@ -806,6 +856,8 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     decide.add_argument("--decide-url",
                         help="OpenAI-compatible base URL (…/v1) that picks the control instead")
     decide.add_argument("--decide-model", help="model name for --decide-url")
+    decide.add_argument("--decide-api", choices=APIS, default="chat",
+                        help="chat: /chat/completions (default); responses: /responses")
     decide.add_argument("--decide-key-env", help="environment variable holding the API key")
     decide.add_argument("--decide-extra", default="{}",
                         help="JSON merged into the request body, e.g. to turn thinking off")

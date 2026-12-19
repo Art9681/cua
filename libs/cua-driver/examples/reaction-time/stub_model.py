@@ -3,8 +3,8 @@
 
 """A stand-in for a chat model, so the agent runs with no model at all.
 
-It is not a model. It serves the OpenAI-compatible `/chat/completions` route on
-this machine and answers the agent's prompt by rule, for the two task shapes
+It is not a model. It serves the OpenAI-compatible `/chat/completions` and
+`/responses` routes on this machine and answers the agent's prompt by rule, for the two task shapes
 the bundled fixtures use:
 
   Click the "GO" button whenever one appears. …        (repeat: click or wait)
@@ -67,7 +67,8 @@ def stub_reply(prompt: str) -> str:
 
 
 def _prompt_text(body: Dict[str, Any]) -> str:
-    content = (body.get("messages") or [{}])[-1].get("content") or ""
+    turns = body.get("messages") or body.get("input") or [{}]
+    content = turns[-1].get("content") or ""
     if isinstance(content, list):  # text and image parts
         content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
     return content
@@ -79,10 +80,20 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         self.server.requests.append(body)  # type: ignore[attr-defined]
-        reply = {"choices": [{"message": {"role": "assistant",
-                                          "content": stub_reply(_prompt_text(body))}}]}
+        self.server.paths.append(self.path)  # type: ignore[attr-defined]
+        text = stub_reply(_prompt_text(body))
+        reply: Dict[str, Any] = {}
+        if self.path.endswith("/chat/completions"):
+            reply = {"choices": [{"message": {"role": "assistant", "content": text}}]}
+        elif self.path.endswith("/responses"):
+            # A reasoning item first, as a reasoning model sends one.
+            reply = {"status": "completed", "output": [
+                {"type": "reasoning", "summary": []},
+                {"type": "message", "role": "assistant",
+                 "content": [{"type": "output_text", "text": text}]},
+            ]}
         data = json.dumps(reply).encode()
-        self.send_response(200 if self.path.endswith("/chat/completions") else 404)
+        self.send_response(200 if reply else 404)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -99,12 +110,17 @@ class StubModel:
         self.server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self.server.daemon_threads = True
         self.server.requests = []  # type: ignore[attr-defined]
+        self.server.paths = []  # type: ignore[attr-defined]
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     @property
     def requests(self) -> List[Dict[str, Any]]:
         return self.server.requests  # type: ignore[attr-defined]
+
+    @property
+    def paths(self) -> List[str]:
+        return self.server.paths  # type: ignore[attr-defined]
 
     def close(self) -> None:
         self.server.shutdown()

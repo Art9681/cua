@@ -52,6 +52,7 @@ python3 agent.py --app TextEdit --task "Type hello into the document" \
 
 - **The window.** `--app NAME` with an optional `--window-title TEXT`, or `--pid` with `--window-id`. An app with no Dock icon, such as the fixture, is found by `--pid` only.
 - **The model.** `--model-url` and `--model`, with `--model-key-env VAR` for an API key (sent only over HTTPS or to this machine) and `--model-extra '{"…":…}'` for extra request fields. `--screenshot` also sends the window's picture, for a vision model.
+- **The API.** `--model-api chat` (the default) posts to `/chat/completions`. `--model-api responses` posts to `/responses`: the system prompt goes in `instructions`, the turn in `input`, the limit in `max_output_tokens` (at least 16), and the reply is read from the `output_text` parts of the reply's message items, so a reasoning item is skipped. Each request is complete in itself; nothing depends on the server storing a previous one. A null in `--model-extra` drops a field, for a model that refuses it: `--model-extra '{"temperature": null}'`.
 - **Staying in control.** `--dry-run` shows the first action and sends nothing. `--confirm` asks before each action. `--max-steps` (default 20) bounds a run.
 - **Speed.** The Driver's defaults are kept, so an action takes 0.7 to 0.9 s here. `--post-action-wait none --cursor fast` removes most of that.
 
@@ -65,6 +66,8 @@ To measure the agent's reaction time, the harness runs it as a loop policy:
 python3 reaction.py --policy agent --decide-stub --post-action-wait none --cursor hidden
 python3 reaction.py --policy agent --decide-url http://127.0.0.1:8000/v1 --decide-model my-model
 ```
+
+`--decide-api responses` selects the Responses API there, for the agent and for the plain decide slot.
 
 With the stub, which decides in under 1 ms, the agent reacted in 96 ms p50 over 20 of 20 targets with the waits off, and 516 ms with the Driver's defaults (10 of 10). Those are the loop's cost around a model, with no model in it.
 
@@ -106,7 +109,7 @@ python3 reaction.py --policy tree --post-action-wait none --cursor hidden \
 
 - `--decide-stub`, with `--policy agent`, uses the bundled stand-in instead of a model.
 
-The endpoint adapter and the agent are checked against local stubs only. No model has been run through either yet.
+The endpoint adapter and the agent are checked against local stubs only, on both APIs. No model has been run through either yet.
 
 ## Baseline
 
@@ -165,4 +168,4 @@ The bundled fixture also has `--mode form`: a Name field, a City field and a Sub
 python3 -m unittest discover -s libs/cua-driver/examples/reaction-time -p 'test_*.py' -v
 ```
 
-These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
+These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
