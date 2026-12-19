@@ -411,6 +411,39 @@ class Decisions(unittest.TestCase):
         # The stub answers "done"; a caller that did not offer it gets None.
         self.assertEqual(self.client(stub).choose("s", "q", {"wait": "w"})[0], None)
 
+    def test_a_guess_below_the_threshold_stops_the_run(self) -> None:
+        class Guesses:
+            api = "systemone"
+
+            def choose(self, _state: str, _question: str, criteria: Dict[str, str],
+                       _images: Any) -> Any:
+                return "click_3", {option: 0.34 if option == "click_3" else 0.1
+                                   for option in criteria}
+
+        form = FakeForm()
+        outcome = agent.Agent(form, Guesses(), TARGET, agent.FORM_TASK, "s").run()  # type: ignore
+        self.assertEqual(outcome["status"], "unsure")
+        self.assertIn("0.34", outcome["detail"])
+        self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+        sure = agent.Agent(form, Guesses(), TARGET, agent.FORM_TASK, "s",  # type: ignore
+                           min_probability=0.3)
+        self.assertEqual(sure.decide(screen_of(form))["action"], "click")
+
+    def test_an_unconfirmed_action_is_told_to_the_model_as_sent(self) -> None:
+        class Unverifiable(FakeForm):
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                result = super().call(tool, arguments)
+                if tool != "get_window_state":
+                    result["structuredContent"]["effect"] = "unverifiable"
+                return result
+
+        form = Unverifiable()
+        runner = agent.Agent(form, Scripted('{"action":"click","id":3}', '{"action":"done"}'),
+                             TARGET, agent.FORM_TASK, "s")  # type: ignore
+        outcome = runner.run()
+        self.assertEqual(runner.history, ['click button "Submit": sent'])
+        self.assertEqual(outcome["steps"][0]["result"]["outcome"], "unverifiable")
+
     def test_the_harness_decide_slot_asks_one_choice(self) -> None:
         seen: List[Any] = []
 

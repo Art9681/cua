@@ -320,9 +320,9 @@ class Agent:
 
     def __init__(self, driver: Driver, model: Any, target: Dict[str, Any], task: str,
                  session: str, post_action_wait: str = "default", screenshot: bool = False,
-                 max_image_dimension: int = 768, history_lines: int = 8, dry_run: bool = False,
+                 max_image_dimension: int = 768, history_lines: int = 30, dry_run: bool = False,
                  confirm: Optional[Callable[[str], bool]] = None,
-                 log: Optional[Callable[[str], None]] = None):
+                 log: Optional[Callable[[str], None]] = None, min_probability: float = 0.5):
         self.driver = driver
         self.model = model
         self.target = {"pid": target["pid"], "window_id": target["window_id"]}
@@ -339,6 +339,7 @@ class Agent:
         self.dry_run = dry_run
         self.confirm = confirm
         self.log = log or (lambda _line: None)
+        self.min_probability = min_probability
         self.history: List[str] = []
         self.invalid = 0
 
@@ -368,6 +369,10 @@ class Agent:
             action = dict(options[picked][1])
             if picked in scores:
                 action["probability"] = round(scores[picked], 4)
+                if scores[picked] < self.min_probability:
+                    # Its best option is a guess: say so instead of acting on it.
+                    return {"action": "unsure", "probability": action["probability"],
+                            "option": options[picked][0]}
             return action
         reply = self.model.complete(build_messages(self.task, screen, self.history))
         try:
@@ -389,7 +394,11 @@ class Agent:
         outcome = str(detail.get("effect") or "sent") if ok else (
             "refused: " + str(detail.get("code") or reaction.tool_failure(result))[:120]
         )
-        self.note(f"{words}: {outcome}")
+        # The model reads this line. The driver's "unverifiable" means the
+        # input went out and nothing confirmed its effect; a decisions model
+        # read that word as "did not happen" and repeated finished steps.
+        told = outcome if outcome == "confirmed" or not ok else "sent"
+        self.note(f"{words}: {told}")
         return {"ok": ok, "sent": True, "tool": tool, "outcome": outcome}
 
     def wait_for_change(self, signature: Any, timeout_s: float) -> None:
@@ -442,6 +451,9 @@ class Agent:
                 f"step {number:>2}  observe {step['observe_ms']:>6.0f} ms  decide "
                 f"{step['decide_ms']:>6.0f} ms  act {step.get('act_ms', 0):>6.0f} ms  {words}"
             )
+            if kind == "unsure":
+                return finish("unsure", f"best option was only p {action['probability']:.2f}: "
+                              + action["option"])
             if kind == "done":
                 return finish("done", action["answer"])
             if kind == "fail":
@@ -607,6 +619,8 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     model.add_argument("--screenshot", action="store_true",
                        help="also send the window's screenshot (needs a vision model)")
     parser.add_argument("--max-steps", type=int, default=20)
+    parser.add_argument("--min-probability", type=float, default=0.5,
+                        help="with a decisions model: stop when its best option scores below this")
     parser.add_argument("--wait-s", type=float, default=2.0,
                         help="how long a wait action watches for a change")
     parser.add_argument("--post-action-wait", choices=["default", "none"], default="default")
@@ -645,6 +659,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             options.post_action_wait, options.screenshot, dry_run=options.dry_run,
             confirm=ask_on_terminal if options.confirm else None,
             log=lambda line: print(line, file=sys.stderr),
+            min_probability=options.min_probability,
         )
         started = now_ns()
         outcome = agent.run(options.max_steps, options.wait_s)
