@@ -4,7 +4,8 @@
 """A stand-in for a chat model, so the agent runs with no model at all.
 
 It is not a model. It serves the OpenAI-compatible `/chat/completions` and
-`/responses` routes on this machine and answers the agent's prompt by rule, for the two task shapes
+`/responses` routes and the System One decisions route `/systemone` on this
+machine, and answers the agent's prompt by rule, for the two task shapes
 the bundled fixtures use:
 
   Click the "GO" button whenever one appears. …        (repeat: click or wait)
@@ -66,6 +67,28 @@ def stub_reply(prompt: str) -> str:
     return json.dumps({"action": "click", "id": number})
 
 
+def stub_decision(body: Dict[str, Any]) -> Dict[str, Any]:
+    """A System One reply: the option that matches the stub's rule-made action."""
+    question = (body.get("questions") or {}).get("action") or {}
+    criteria: Dict[str, str] = question.get("criteria") or {}
+    task_line = str(question.get("instructions") or "").split("\n")[0]
+    state = str(body.get("state") or "").replace("Steps already taken:", "Steps so far:")
+    action = json.loads(stub_reply(f"{task_line}\n\n{state}"))
+    kind = action["action"]
+    picked = kind
+    if kind == "click":
+        picked = f"click_{action['id']}"
+    elif kind == "type":
+        picked = next(
+            (option for option, meaning in criteria.items()
+             if option.startswith(f"type_{action['id']}_") and f'"{action["text"]}"' in meaning),
+            "wait",
+        )
+    scores = {option: (1.0 if option == picked else 0.0) for option in criteria}
+    return {"model": body.get("model"), "answers": {"action": {
+        "type": "choice", "choice": picked, "confidence": 1.0, "probabilities": scores}}}
+
+
 def _prompt_text(body: Dict[str, Any]) -> str:
     turns = body.get("messages") or body.get("input") or [{}]
     content = turns[-1].get("content") or ""
@@ -81,9 +104,11 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         self.server.requests.append(body)  # type: ignore[attr-defined]
         self.server.paths.append(self.path)  # type: ignore[attr-defined]
-        text = stub_reply(_prompt_text(body))
         reply: Dict[str, Any] = {}
-        if self.path.endswith("/chat/completions"):
+        text = "" if self.path.endswith("/systemone") else stub_reply(_prompt_text(body))
+        if self.path.endswith("/systemone"):
+            reply = stub_decision(body)
+        elif self.path.endswith("/chat/completions"):
             reply = {"choices": [{"message": {"role": "assistant", "content": text}}]}
         elif self.path.endswith("/responses"):
             # A reasoning item first, as a reasoning model sends one.

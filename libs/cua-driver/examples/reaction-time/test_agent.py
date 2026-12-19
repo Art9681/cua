@@ -341,6 +341,99 @@ class ResponsesApi(unittest.TestCase):
         self.assertEqual(stub.requests[0]["max_tokens"], 200)
 
 
+class Decisions(unittest.TestCase):
+    def client(self, stub: StubModel, url: str = "") -> reaction.ChatClient:
+        client = reaction.ChatClient(url or stub.url, "decider", None, {}, 200, api="systemone")
+        self.addCleanup(client.close)
+        return client
+
+    def test_options_are_the_actions_open_on_the_screen(self) -> None:
+        form = FakeForm()
+        options = agent.decision_options(agent.FORM_TASK, screen_of(form))
+        self.assertEqual(
+            {option: meaning for option, (meaning, _) in options.items()},
+            {
+                "type_1_0": 'Type "Ada Lovelace" into the text field "Name"',
+                "type_1_1": 'Type "London" into the text field "Name"',
+                "type_2_0": 'Type "Ada Lovelace" into the text field "City"',
+                "type_2_1": 'Type "London" into the text field "City"',
+                "click_3": 'Click the button "Submit"',
+                "wait": "The next step is not possible yet because the window is still loading",
+                "done": "Every step of the task has already been taken; stop",
+                "fail": "The task cannot be done in this window",
+            },
+        )
+        self.assertEqual(options["type_2_1"][1], {"action": "type", "id": 2, "text": "London"})
+        # A disabled control is not offered.
+        form.submitted = {"name": "x"}
+        self.assertNotIn("click_3", agent.decision_options(agent.FORM_TASK, screen_of(form)))
+
+    def test_the_form_task_runs_on_decisions_alone(self) -> None:
+        stub = StubModel()
+        self.addCleanup(stub.close)
+        form = FakeForm()
+        runner = agent.Agent(form, self.client(stub), TARGET, agent.FORM_TASK, "s")  # type: ignore
+        outcome = runner.run()
+        self.assertEqual(outcome["status"], "done")
+        self.assertEqual(form.submitted, agent.FORM_EXPECTED)
+        self.assertEqual(set(stub.paths), {"/v1/systemone"})
+        sent = stub.requests[0]
+        self.assertEqual(sorted(sent), ["model", "questions", "state"])
+        question = sent["questions"]["action"]
+        self.assertEqual(question["type"], "choice")
+        self.assertTrue(question["instructions"].startswith("Task: " + agent.FORM_TASK))
+        self.assertIn('[3] button "Submit"', sent["state"])
+        self.assertEqual(outcome["steps"][0]["action"]["probability"], 1.0)
+
+    def test_a_full_systemone_url_is_not_extended(self) -> None:
+        stub = StubModel()
+        self.addCleanup(stub.close)
+        client = self.client(stub, stub.url + "/systemone")
+        picked, scores = client.choose("s", "q", {"wait": "w", "done": "d"})
+        self.assertEqual(stub.paths, ["/v1/systemone"])
+        # With no task to follow, the stub's rule says the work is done.
+        self.assertEqual((picked, scores), ("done", {"wait": 0.0, "done": 1.0}))
+
+    def test_an_option_that_was_not_offered_is_never_acted_on(self) -> None:
+        class Rogue:
+            api = "systemone"
+
+            def choose(self, *_: Any) -> Any:
+                return None, {}
+
+        form = FakeForm()
+        outcome = agent.Agent(form, Rogue(), TARGET, agent.FORM_TASK, "s").run()  # type: ignore
+        self.assertEqual(outcome["status"], "invalid_replies")
+        self.assertEqual({tool for tool, _ in form.calls}, {"get_window_state"})
+
+        stub = StubModel()
+        self.addCleanup(stub.close)
+        # The stub answers "done"; a caller that did not offer it gets None.
+        self.assertEqual(self.client(stub).choose("s", "q", {"wait": "w"})[0], None)
+
+    def test_the_harness_decide_slot_asks_one_choice(self) -> None:
+        seen: List[Any] = []
+
+        class Picks:
+            api = "systemone"
+
+            def choose(self, state: str, instructions: str, criteria: Dict[str, str]) -> Any:
+                seen.append((state, instructions, criteria))
+                return "b1", {}
+
+            def close(self) -> None:
+                pass
+
+        decider = reaction.ModelDecider.__new__(reaction.ModelDecider)
+        decider.client, decider.invalid = Picks(), 0  # type: ignore
+        candidates = [reaction.Candidate(str(n), label, {"n": n})
+                      for n, label in enumerate(["A1", "GO"])]
+        choice = decider.decide(reaction.Observation("sig", candidates))
+        assert choice is not None
+        self.assertEqual(choice.label, "GO")
+        self.assertEqual(sorted(seen[0][2]), ["b0", "b1", "none"])
+
+
 class Harness(unittest.TestCase):
     def test_the_decide_slot_returns_the_agents_call(self) -> None:
         form = FakeForm()

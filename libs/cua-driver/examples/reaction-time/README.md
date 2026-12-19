@@ -53,6 +53,7 @@ python3 agent.py --app TextEdit --task "Type hello into the document" \
 - **The window.** `--app NAME` with an optional `--window-title TEXT`, or `--pid` with `--window-id`. An app with no Dock icon, such as the fixture, is found by `--pid` only.
 - **The model.** `--model-url` and `--model`, with `--model-key-env VAR` for an API key (sent only over HTTPS or to this machine) and `--model-extra '{"…":…}'` for extra request fields. `--screenshot` also sends the window's picture, for a vision model.
 - **The API.** `--model-api chat` (the default) posts to `/chat/completions`. `--model-api responses` posts to `/responses`: the system prompt goes in `instructions`, the turn in `input`, the limit in `max_output_tokens` (at least 16), and the reply is read from the `output_text` parts of the reply's message items, so a reasoning item is skipped. Each request is complete in itself; nothing depends on the server storing a previous one. A null in `--model-extra` drops a field, for a model that refuses it: `--model-extra '{"temperature": null}'`.
+- **A decisions model.** `--model-api systemone` posts to a System One decisions endpoint (`/systemone`; a full `…/v1/systemone` URL is also accepted). No text is generated. Each turn is one `choice` question whose options are the actions open on the screen: click each enabled control, type each quoted phrase from the task into each text field, wait, done or fail. The window and the steps so far are the `state`. The model's answer is an option id, looked up in the agent's own table, and an id that was not offered sends nothing. Because the model writes nothing, the text to type must appear in the task in double quotes, and keys and scrolling are not offered. `--screenshot` sends the picture in the request's `images`.
 - **Staying in control.** `--dry-run` shows the first action and sends nothing. `--confirm` asks before each action. `--max-steps` (default 20) bounds a run.
 - **Speed.** The Driver's defaults are kept, so an action takes 0.7 to 0.9 s here. `--post-action-wait none --cursor fast` removes most of that.
 
@@ -67,7 +68,16 @@ python3 reaction.py --policy agent --decide-stub --post-action-wait none --curso
 python3 reaction.py --policy agent --decide-url http://127.0.0.1:8000/v1 --decide-model my-model
 ```
 
-`--decide-api responses` selects the Responses API there, for the agent and for the plain decide slot.
+`--decide-api responses` selects the Responses API there, and `--decide-api systemone` a decisions endpoint, for the agent and for the plain decide slot.
+
+Measured with a decisions model (`pplx-decider-flash-v1.3`, self-hosted on the local network) deciding, waits off and cursor hidden, 20 of 20 targets and no false clicks in each row. The record is in `evidence/macos-2026-12-18-systemone.json`.
+
+| Configuration | p50 | p90 | perceive | decide | act→hit | tail | hits/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tree, decisions model picks the button | 146 | 153 | 5 | 46 | 94 | 156 | 1.58 |
+| agent, decisions model picks the action | 178 | 193 | 7 | 71 | 97 | 156 | 1.50 |
+
+The form demo also passed three times in a row on that model, in 4 steps each, with decisions taking 50 to 260 ms.
 
 With the stub, which decides in under 1 ms, the agent reacted in 96 ms p50 over 20 of 20 targets with the waits off, and 516 ms with the Driver's defaults (10 of 10). Those are the loop's cost around a model, with no model in it.
 
@@ -109,7 +119,7 @@ python3 reaction.py --policy tree --post-action-wait none --cursor hidden \
 
 - `--decide-stub`, with `--policy agent`, uses the bundled stand-in instead of a model.
 
-The endpoint adapter and the agent are checked against local stubs only, on both APIs. No model has been run through either yet.
+The Chat Completions and Responses paths are checked against local stubs only; no model has been run through them yet. The decisions path has been run against one real model.
 
 ## Baseline
 
@@ -144,6 +154,7 @@ What the rows show on this build:
 - About one screenshot read in 450 failed with `tool_invocation_failed` during development. The loop retries and reports the count as failed observations.
 - `--cursor hidden` applies the same two session settings as Driver's experimental realtime mode.
 - The agent acts through the accessibility tree only. It lists at most 150 controls and cannot click a position in a picture, so a window that exposes no controls (a canvas, a game) is out of its reach.
+- With a decisions model, a first wording of the finishing options left the model choosing `wait` after the form was submitted. The wording now in use made it choose `done` with probability 0.61, which is a narrow margin on one task and one model.
 - The agent's live checks are the two bundled fixtures. On other apps it has only been run read-only, with `--dry-run`.
 
 ## Fixture protocol
@@ -168,4 +179,4 @@ The bundled fixture also has `--mode form`: a Name field, a City field and a Sub
 python3 -m unittest discover -s libs/cua-driver/examples/reaction-time -p 'test_*.py' -v
 ```
 
-These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.
+These cover the pairing and scoring, candidate extraction, colour detection, the loop's change gating and retry, and the endpoint adapter against a loopback stub. For the agent they cover reading a window, checking a model's reply, the driver call each action becomes, the stub's rules, the Responses API's request and reply shapes, the options offered to a decisions model and its request, and whole runs against a fake form: to done, through a refused action, and stopping on bad replies, a dry run, a declined confirmation and the step limit. They need no desktop, Driver or network.

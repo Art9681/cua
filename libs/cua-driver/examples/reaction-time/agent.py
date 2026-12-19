@@ -162,6 +162,52 @@ def build_messages(task: str, screen: Screen, history: List[str]) -> List[Dict[s
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": content}]
 
 
+# ── Deciding with a decisions model ───────────────────────────────────────
+
+MAX_OPTIONS = 250
+
+
+def decision_options(task: str, screen: Screen) -> Dict[str, Tuple[str, Dict[str, Any]]]:
+    """Every action open on this screen, as option id → (meaning, action).
+
+    A decisions model picks an option and writes nothing, so the text an
+    option may type has to come from somewhere else: it is each quoted phrase
+    in the task. Keys and scrolling are not offered.
+    """
+    phrases = list(dict.fromkeys(re.findall(r'"([^"]{1,%d})"' % MAX_TYPED, task)))
+    options: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    for element in screen.elements:
+        if not element.enabled:
+            continue
+        if "text" in element.role or "field" in element.role:
+            for index, phrase in enumerate(phrases):
+                options[f"type_{element.number}_{index}"] = (
+                    f'Type "{phrase}" into the {element.describe()}',
+                    {"action": "type", "id": element.number, "text": phrase},
+                )
+        else:
+            options[f"click_{element.number}"] = (
+                f"Click the {element.describe()}", {"action": "click", "id": element.number}
+            )
+    options = dict(list(options.items())[: MAX_OPTIONS - 3])
+    options["wait"] = (
+        "The next step is not possible yet because the window is still loading",
+        {"action": "wait"},
+    )
+    options["done"] = (
+        "Every step of the task has already been taken; stop", {"action": "done", "answer": ""}
+    )
+    options["fail"] = (
+        "The task cannot be done in this window", {"action": "fail", "reason": "model gave up"}
+    )
+    return options
+
+
+def decision_state(screen: Screen, history: List[str]) -> str:
+    steps = "\n".join(f"{n}. {line}" for n, line in enumerate(history, start=1)) or "(none yet)"
+    return f"{screen.render()}\n\nSteps already taken:\n{steps}"
+
+
 # ── What the model may do ──────────────────────────────────────────────────
 
 
@@ -308,6 +354,21 @@ class Agent:
 
     def decide(self, screen: Screen) -> Dict[str, Any]:
         """The model's action for this screen, or `{"action": "invalid"}`."""
+        if getattr(self.model, "api", "") == "systemone":
+            options = decision_options(self.task, screen)
+            images = [f"data:{screen.image[0]};base64,{screen.image[1]}"] if screen.image else None
+            picked, scores = self.model.choose(
+                decision_state(screen, self.history),
+                f"Task: {self.task}\nWhich one action should be taken next?",
+                {option: meaning for option, (meaning, _) in options.items()}, images,
+            )
+            if picked is None:
+                self.invalid += 1
+                return {"action": "invalid", "error": "the reply named no offered option"}
+            action = dict(options[picked][1])
+            if picked in scores:
+                action["probability"] = round(scores[picked], 4)
+            return action
         reply = self.model.complete(build_messages(self.task, screen, self.history))
         try:
             return parse_action(reply, screen)
@@ -366,6 +427,8 @@ class Agent:
             }
             steps.append(step)
             words = describe(action, screen) if kind != "invalid" else "invalid reply"
+            if "probability" in action:
+                words += f" (p {action['probability']:.2f})"
             if kind in ("click", "type", "key", "scroll"):
                 if self.confirm and not self.confirm(words):
                     return finish("stopped", f"declined: {words}")
@@ -533,7 +596,8 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     model.add_argument("--model-url", help="OpenAI-compatible base URL, e.g. http://host:8000/v1")
     model.add_argument("--model", help="model name to request")
     model.add_argument("--model-api", choices=reaction.APIS, default="chat",
-                       help="chat: /chat/completions (default); responses: /responses")
+                       help="chat: /chat/completions (default); responses: /responses; "
+                            "systemone: a decisions endpoint, /systemone")
     model.add_argument("--model-key-env", help="environment variable holding the API key")
     model.add_argument("--model-extra", default="{}",
                        help="JSON merged into the request body, e.g. to turn thinking off")

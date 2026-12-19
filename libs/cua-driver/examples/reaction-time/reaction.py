@@ -321,7 +321,7 @@ def parse_choice(reply: str, count: int) -> Optional[int]:
     return number - 1 if 1 <= number <= count else None
 
 
-APIS = ["chat", "responses"]
+APIS = ["chat", "responses", "systemone"]
 
 
 def responses_request(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -356,7 +356,10 @@ class ChatClient:
     """An OpenAI-compatible model endpoint over one kept-open HTTP connection.
 
     `api` picks the wire format: "chat" posts to `/chat/completions`,
-    "responses" to `/responses`. Callers pass chat-style messages either way.
+    "responses" to `/responses`. Callers pass chat-style messages to
+    `complete` either way. "systemone" is a decisions endpoint, `/systemone`:
+    it generates no text, and `choose` asks it to pick one of a closed set of
+    options.
     The connection stays open so each request pays no new handshake. An API
     key is read from the named environment variable and is only ever sent
     over https or to this machine. A null in `extra` drops that field from
@@ -373,8 +376,12 @@ class ChatClient:
             raise SystemExit(
                 "the model URL must be an http(s) base URL such as http://host:8000/v1"
             )
-        route = "/responses" if api == "responses" else "/chat/completions"
-        self.path = parts.path.rstrip("/") + route
+        route = {"responses": "/responses", "systemone": "/systemone"}.get(
+            api, "/chat/completions"
+        )
+        base = parts.path.rstrip("/")
+        # A full …/v1/systemone URL is taken as it is.
+        self.path = base if base.endswith(route) else base + route
         secure = parts.scheme == "https"
         factory = http.client.HTTPSConnection if secure else http.client.HTTPConnection
         self._connect = lambda: factory(parts.netloc, timeout=timeout_s)
@@ -392,6 +399,8 @@ class ChatClient:
             "max_tokens": max_tokens
         }
         body = dict({"model": model, "temperature": 0}, **limit)
+        if api == "systemone":
+            body = {"model": model}
         body.update(extra)
         self.body = {key: value for key, value in body.items() if value is not None}
 
@@ -422,6 +431,27 @@ class ChatClient:
         reply = self._post(json.dumps(dict(self.body, messages=messages)).encode())
         return (reply.get("choices") or [{}])[0].get("message", {}).get("content") or ""
 
+    def choose(self, state: str, instructions: str, criteria: Dict[str, str],
+               images: Optional[List[str]] = None) -> Tuple[Optional[str], Dict[str, float]]:
+        """One System One choice: the picked option id and every option's probability.
+
+        The id is None when the reply names none of the options that were
+        offered, so a caller never acts on an id it did not supply.
+        """
+        question = {"type": "choice", "instructions": instructions, "criteria": criteria}
+        payload = dict(self.body, state=state, questions={"action": question})
+        if images:
+            payload["images"] = images
+        reply = self._post(json.dumps(payload).encode())
+        answer = (reply.get("answers") or {}).get("action") or {}
+        picked = answer.get("choice")
+        raw = answer.get("probabilities")
+        scores = {
+            str(option): float(score) for option, score in (raw or {}).items()
+            if isinstance(score, (int, float)) and not isinstance(score, bool)
+        } if isinstance(raw, dict) else {}
+        return (picked if picked in criteria else None), scores
+
     def close(self) -> None:
         self.connection.close()
 
@@ -431,6 +461,8 @@ class ModelDecider:
 
     The model sees only the candidates' labels. It cannot name a tool, an
     argument or a coordinate: its answer is looked up in the caller's table.
+    With the "systemone" API the candidates are the options of one decision
+    and no text is generated at all.
     """
 
     def __init__(self, url: str, model: str, key_env: Optional[str], extra: Dict[str, Any],
@@ -444,6 +476,18 @@ class ModelDecider:
     def decide(self, observation: Observation) -> Optional[Candidate]:
         if not observation.candidates:
             return None
+        if self.client.api == "systemone":
+            options = {f"b{n}": f'The button labelled "{c.label}"'
+                       for n, c in enumerate(observation.candidates)}
+            options["none"] = "No button has that label"
+            picked, _ = self.client.choose(
+                "A window with these buttons: "
+                + ", ".join(f'"{c.label}"' for c in observation.candidates),
+                f'Which button is labelled "{TARGET_LABEL}"?', options,
+            )
+            if picked is None:
+                self.invalid += 1
+            return observation.candidates[int(picked[1:])] if picked not in (None, "none") else None
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": choice_prompt(observation.candidates)},
@@ -857,7 +901,8 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help="OpenAI-compatible base URL (…/v1) that picks the control instead")
     decide.add_argument("--decide-model", help="model name for --decide-url")
     decide.add_argument("--decide-api", choices=APIS, default="chat",
-                        help="chat: /chat/completions (default); responses: /responses")
+                        help="chat: /chat/completions (default); responses: /responses; "
+                             "systemone: a decisions endpoint, /systemone")
     decide.add_argument("--decide-key-env", help="environment variable holding the API key")
     decide.add_argument("--decide-extra", default="{}",
                         help="JSON merged into the request body, e.g. to turn thinking off")
