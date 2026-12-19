@@ -40,8 +40,9 @@ TOO_LARGE = re.compile(
 )
 # The driver walks 250 nodes unless asked for more, which on a web page can end
 # in the navigation bar. A window that was cut short is read deeper from then
-# on, and once in full for the result.
-DEEP_NODES = 1_000
+# on. A form opened on a long page can come last: at 1,000 nodes the agent never
+# saw its fields, while the result, read in full, said that it was open.
+DEEP_NODES = 4_000
 ALL_NODES = 4_000
 MAX_CONTENT = 12_000  # characters of window text in a result
 # Uncertain waits in a row before a run stops as unsure. Waiting does no harm.
@@ -449,8 +450,9 @@ def decision_request(
 
     A window that fits is sent whole. In one that does not, the state stops
     repeating the controls, and then the options lose the least useful ones:
-    unnamed controls, plain text, the menu bar, and then the last in the window.
-    A control whose name shares a word with the task is the last to go.
+    unnamed controls, plain text, and then the last in the window. Next to go are
+    those whose name shares a word with the task. Fields, the menu bar and a
+    control the task names in full go last.
     """
     def size(options: Dict[str, Tuple[str, Dict[str, Any]]]) -> int:
         return sum(len(key) + len(meaning) + 6 for key, (meaning, _) in options.items())
@@ -461,17 +463,20 @@ def decision_request(
         return state, options
 
     words = {w for w in re.findall(r"\w+", task.lower()) if len(w) > 3}
+    spoken = " " + " ".join(re.findall(r"\w+", task.lower())) + " "
 
     def worth(element: Element) -> int:
-        if element.takes_text:
+        # The menu bar is a dozen short names, and holds the app's own commands.
+        if element.takes_text or element.role.startswith("menu bar"):
             return 5
         if not element.label:
             return 0
-        if words & set(re.findall(r"\w+", element.label.lower())):
+        named = re.findall(r"\w+", element.label.lower())
+        if named and f" {' '.join(named)} " in spoken:
+            return 5
+        if words & set(named):
             return 4
-        if element.role == "static text":
-            return 1
-        return 2 if element.role.startswith("menu bar") else 3
+        return 1 if element.role == "static text" else 3
 
     # The options get up to two thirds. The state has the rest.
     share = max(limit - len(task), 0) * 2 // 3
@@ -821,7 +826,7 @@ class Agent:
                 return self.observe()
             raise Unreadable(str(state.get("degraded_reason") or "no controls")[:160])
         if state.get("truncated") and self.reads_deeper and "max_elements" not in self.read:
-            self.read["max_elements"] = DEEP_NODES
+            self.read.update(max_elements=DEEP_NODES, timeout_ms=5_000)
             return self.observe()
         screen = read_screen(result, self.max_elements)
         if self.picture_only:

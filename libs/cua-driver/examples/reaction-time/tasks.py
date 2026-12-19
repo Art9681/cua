@@ -190,6 +190,11 @@ def hide_fonts(context: Context) -> None:
 
 
 def fonts_panel_open(context: Context) -> Check:
+    # The panel can come up a moment after the menu item is clicked. Checked too
+    # early, it fails this try and is left open, which fails the next one.
+    deadline = time.monotonic() + 3
+    while not fonts_shown(context) and time.monotonic() < deadline:
+        time.sleep(0.1)
     found = fonts_shown(context)
     return found, "the Fonts panel is " + ("showing" if found else "not showing")
 

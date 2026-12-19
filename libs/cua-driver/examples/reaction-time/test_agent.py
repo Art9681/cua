@@ -753,6 +753,19 @@ class RequestSize(unittest.TestCase):
                     if option.startswith("click_"):
                         self.assertIn(screen.elements[action["id"] - 1].label, meaning)
 
+    def test_a_long_page_does_not_crowd_out_the_menu_bar_or_a_named_control(self) -> None:
+        specs: List[Any] = [("AXLink", f"open the page in a window, story {n}") for n in range(900)]
+        specs += [("AXButton", "Go"), ("AXMenuBarItem", "File"), ("AXMenuBarItem", "Edit")]
+        screen = agent.read_screen({"structuredContent": {"elements": [
+            {"role": role, "label": label, "enabled": True, "element_token": f"s:{n}"}
+            for n, (role, label) in enumerate(specs)]}}, agent.DEEP_NODES)
+        task = "Open a window: open the File menu, open the page in it, then press Go."
+        state, options = agent.decision_request(task, screen, [], False, 10_000)
+        self.assertLessEqual(self.total(task, state, options), 10_000)
+        meanings = [meaning for meaning, _ in options.values()]
+        for needed in ('menu bar item "File"', 'menu bar item "Edit"', 'button "Go"'):
+            self.assertIn(f"Click the {needed}", meanings)
+
     def refusing(self, above: int, error: str) -> Any:
         case = self
 
@@ -793,14 +806,17 @@ class RequestSize(unittest.TestCase):
                     return super().call(tool, arguments)
                 cap = arguments.get("max_elements", 250)
                 self.asked.append(cap)
-                return {"structuredContent": {"truncated": cap < 1500, "elements": [
+                return {"structuredContent": {"truncated": cap < 3500, "elements": [
                     {"role": "AXStaticText", "label": f"post {n}", "enabled": True,
-                     "element_token": f"s:{n}"} for n in range(min(cap, 1500))]}}
+                     "element_token": f"s:{n}"} for n in range(min(cap, 3500))]}}
 
         page = Page()
-        outcome = agent.Agent(page, self.refusing(99_999, ""), TARGET, "t", "s",  # type: ignore
-                              ).run()
-        self.assertEqual(page.asked, [250, agent.DEEP_NODES, agent.ALL_NODES])
+        runner = agent.Agent(page, self.refusing(99_999, ""), TARGET, "t", "s")  # type: ignore
+        # The model must be offered what comes last, such as a form just opened.
+        self.assertEqual(runner.observe().elements[-1].label, "post 3499")
+        page.asked.clear()
+        outcome = runner.run()
+        self.assertEqual(page.asked, [agent.DEEP_NODES])
         self.assertIn("post 1100", outcome["window"]["text"])
         self.assertLessEqual(sum(map(len, outcome["window"]["text"])), agent.MAX_CONTENT)
 
