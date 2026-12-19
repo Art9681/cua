@@ -290,7 +290,7 @@ class Task:
 CALC = "Use the calculator to work out {}. Enter it one button at a time, press Equals, then stop."
 
 TASKS = [
-    Task("form-fill", agent.FORM_TASK, form, form_received, close_form, allow_risky=True),
+    Task("form-fill", agent.FORM_TASK, form, form_received, close_form),
     Task("picture-click", "The picture shows a grid of buttons. One of them is magenta. "
          "Click the middle of the magenta button. A new one turns magenta after each click. "
          "If no button is magenta, wait.",

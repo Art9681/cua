@@ -11,9 +11,10 @@ Three tools:
   approve_action  allow or refuse the action a paused task is waiting on
   stop_task       stop the task
 
-An action that looks destructive or outward-facing is never sent unasked. When
-the client supports MCP elicitation the person is asked directly. Otherwise
-run_task returns needs_approval and the task waits for approve_action.
+Typing, submitting and sending go ahead unasked. Opening a picture or changing
+the computer's settings is asked about first: directly, when the client supports
+MCP elicitation, and otherwise run_task returns needs_approval and the task waits
+for approve_action. Deleting things and opening secrets are refused (see guard.py).
 
 Speaks MCP over stdio, one JSON message per line. One task runs at a time:
 there is one desktop.
@@ -53,11 +54,16 @@ TOOLS: List[Dict[str, Any]] = [
             "\"https://example.com/page\" into the address field, press Return, wait for the "
             "page, then stop), then read the page's text in the result yourself. If the app "
             "has several windows, name one with window_title. Returns when the task ends or "
-            "needs approval. status is one of: "
+            "needs approval. Everything else, sending, submitting and buying included, is done "
+            "without asking, so give it only what the user asked for. status is one of: "
             "done (finished; detail holds any answer), failed (the agent judged it "
             "impossible), unsure (it stopped because it was not confident of the next "
-            "step), needs_approval (it is waiting to send the risky action in "
-            "pending_action: ask the user, then call approve_action), stopped, max_steps, "
+            "step), needs_approval (it would open a picture or change the computer's "
+            "settings, as pending_action says: ask the user, then call approve_action), "
+            "blocked (the next step would destroy something or open something that may hold "
+            "secrets; it was not sent and cannot be approved: tell the user, do not look for "
+            "another way), refused (the app would not take the same step three times; detail "
+            "says why, and repeating the task will not help), stopped, max_steps, "
             "unreadable, window_gone, error. done means the agent believes it finished, "
             "not that the result was verified. One task runs at a time."
         ),
@@ -292,7 +298,7 @@ class Server:
         run.events.put(("finished", outcome))
 
     def _confirm(self, run: Run, words: str) -> bool:
-        """Ask a person whether a risky action may be sent. No answer is a no."""
+        """Ask a person whether an action may be sent. No answer is a no."""
         if self.elicits:
             answer = self._elicit(f"The agent wants to: {words}. Allow it?")
             if answer is not None:
@@ -453,7 +459,7 @@ def parse(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--bring-to-front", action="store_true",
                         help="activate an app whose window cannot be read in the background")
     parser.add_argument("--allow-risky", action="store_true",
-                        help="send risky actions without asking; off by default")
+                        help="turn every check off, deleting and secrets included")
     parser.add_argument("--driver", default="cua-driver")
     parser.add_argument("--driver-args", default="mcp")
     options = parser.parse_args(argv)

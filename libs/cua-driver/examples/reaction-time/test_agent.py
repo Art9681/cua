@@ -12,11 +12,12 @@ import sys
 import unittest
 from unittest import mock
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import agent  # noqa: E402
+import guard  # noqa: E402
 import reaction  # noqa: E402
 from stub_model import StubModel, stub_reply  # noqa: E402
 
@@ -71,6 +72,24 @@ class FakeForm:
         elif tool == "click" and name == "Submit":
             self.submitted = {k.lower(): v for k, v in self.values.items()}
         return {"structuredContent": {"effect": "confirmed"}}
+
+
+class Electron(FakeForm):
+    """A form that takes typing and keys only with the app in front."""
+
+    selects, selected = True, False
+
+    def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        if tool in ("type_text", "press_key"):
+            if arguments.get("delivery_mode") != "foreground":
+                self.calls.append((tool, dict(arguments)))
+                return {"isError": True, "structuredContent": {
+                    "code": "background_unavailable", "reason": "its ancestry is web content"}}
+            if tool == "press_key":
+                self.selected = self.selects
+            elif self.selected:
+                self.values["Name"], self.selected = "", False
+        return super().call(tool, arguments)
 
 
 class Scripted:
@@ -252,6 +271,94 @@ class Loop(unittest.TestCase):
                          ["type", "type", "click", "done"])
         self.assertEqual(len(stub.requests), 4)
         self.assertEqual(stub.requests[0]["messages"][0]["content"], agent.SYSTEM_PROMPT)
+
+    def test_a_return_that_never_arrived_is_pressed_once_more_in_front(self) -> None:
+        class Note:
+            def __init__(self, role: str, effect: str, page: bool, sends: bool):
+                self.role, self.effect, self.page, self.sends = role, effect, page, sends
+                self.text, self.presses, self.reads = "hello", [], 0  # type: ignore
+
+            def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+                if tool == "press_key":
+                    self.presses.append(arguments)  # type: ignore
+                    if self.sends:
+                        self.text = ""
+                    return {"structuredContent": {"effect": self.effect}}
+                if tool != "get_window_state":
+                    return {"structuredContent": {}}
+                self.reads += 1
+                return {"structuredContent": {"elements": [
+                    {"role": "AXWebArea" if self.page else "AXGroup", "element_index": 0},
+                    {"role": self.role, "label": "Body", "value": self.text, "element_index": 1,
+                     "parent_index": 0, "element_token": f"s{self.reads}:1"}]}}
+
+        area = "AXTextArea"
+        for name, role, effect, page, sends, front, presses in (
+            ("lost", area, "unverifiable", False, False, True, 2),
+            ("arrived", area, "confirmed", False, False, True, 1),
+            ("a chat that sent it late", area, "unverifiable", False, True, True, 1),
+            ("a web page", area, "unverifiable", True, False, True, 1),
+            ("a one-line field", "AXTextField", "unverifiable", False, False, True, 1),
+            ("may not take the front", area, "unverifiable", False, False, False, 1),
+        ):
+            with self.subTest(name):
+                note = Note(role, effect, page, sends)
+                model = Scripted('{"action":"key","key":"return","id":1}', '{"action":"done"}')
+                agent.Agent(note, model, TARGET, "t", "s",  # type: ignore
+                            bring_to_front=front).run()
+                self.assertEqual(len(note.presses), presses)
+                if presses == 2:
+                    again = note.presses[1]
+                    self.assertEqual((again["delivery_mode"], again["window_id"]),
+                                     ("foreground", 9))
+                    self.assertNotEqual(again["element_token"], note.presses[0]["element_token"])
+
+    def test_typing_refused_in_the_background_is_sent_once_in_front(self) -> None:
+        typed = '{"action":"type","id":1,"text":"Ada"}'
+        for front, status, value in ((True, "done", "Ada"), (False, "refused", "")):
+            with self.subTest(front=front):
+                form = Electron()
+                replies = [typed, '{"action":"done"}'] if front else [typed]
+                outcome = self.agent(form, Scripted(*replies), bring_to_front=front).run()
+                self.assertEqual((outcome["status"], form.values["Name"]), (status, value))
+                sends = [a for tool, a in form.calls if tool == "type_text"]
+                self.assertEqual(len(sends), 2 if front else agent.MAX_REFUSALS)
+                if front:
+                    self.assertEqual((sends[1]["delivery_mode"], sends[1]["window_id"]),
+                                     ("foreground", 9))
+                else:
+                    self.assertIn("web content", outcome["detail"])
+
+    def test_refusals_count_until_something_goes_through(self) -> None:
+        typed, click = '{"action":"type","id":1,"text":"Ada"}', '{"action":"click","id":3}'
+        form = Electron()
+        model = Scripted(typed, typed, click, typed, typed, '{"action":"done"}')
+        self.assertEqual(self.agent(form, model).run()["status"], "done")
+
+    def test_text_is_replaced_only_when_the_task_asks(self) -> None:
+        form = FakeForm()
+        form.values["Name"] = "Bob"
+        for task, offered in (('Overwrite the name with "Ada"', True),
+                              ('Type "Ada" in the name', False),
+                              ('Type "replace" in the name', False)):
+            options = agent.decision_options(task, screen_of(form))
+            self.assertEqual([k for k in options if k.startswith("replace")],
+                             ["replace_1_0"] if offered else [], task)
+        form.values["Name"] = "Ada"
+        options = agent.decision_options('Overwrite the name with "Ada"', screen_of(form))
+        self.assertFalse([k for k in options if k.startswith("replace")])
+
+    def test_replacing_selects_first_and_says_when_the_old_text_stayed(self) -> None:
+        for selects, value in ((True, "Ada"), (False, "BobAda")):
+            with self.subTest(selects=selects):
+                form = Electron()
+                form.selects, form.values["Name"] = selects, "Bob"
+                runner = self.agent(form, Scripted(""), bring_to_front=True)
+                sent = runner.act(
+                    {"action": "type", "id": 1, "text": "Ada", "replace": True}, runner.observe())
+                self.assertEqual((form.values["Name"], sent["ok"]), (value, selects))
+                if not selects:
+                    self.assertIn("old text is still there", runner.history[-1])
 
     def test_a_refused_action_is_told_to_the_model_and_retried(self) -> None:
         stub = StubModel()
@@ -499,41 +606,136 @@ def controls(*specs: Any) -> agent.Screen:
 
 
 class Guard(unittest.TestCase):
-    def test_what_counts_as_risky(self) -> None:
-        screen = controls(("AXButton", "Delete All"), ("AXButton", "7"), ("AXButton", "Send"),
-                          ("AXTextArea", "Body"), ("AXTextField", "Search"))
+    def verdict(self, action: Dict[str, Any], *specs: Any, app: str = "Safari") -> Optional[str]:
+        found = guard.judge(action, controls(*specs), app)
+        return found.kind if found else None
 
-        def risky(reply: str) -> bool:
-            return agent.is_risky(agent.parse_action(reply, screen), screen)
+    def click(self, role: str, label: str, app: str = "Safari") -> Optional[str]:
+        return self.verdict({"action": "click", "id": 1}, (role, label), app=app)
 
-        self.assertTrue(risky('{"action":"click","id":1}'))
-        self.assertTrue(risky('{"action":"click","id":3}'))
-        self.assertFalse(risky('{"action":"click","id":2}'))
-        self.assertFalse(risky('{"action":"type","id":4,"text":"delete everything"}'))
-        self.assertTrue(risky('{"action":"key","key":"q","modifiers":["cmd"]}'))
-        self.assertFalse(risky('{"action":"key","key":"a","modifiers":["cmd"]}'))
-        # Return in a single-line field can press a default button; in a text
-        # area it is a new line.
-        self.assertTrue(risky('{"action":"key","key":"return","id":5}'))
-        self.assertFalse(risky('{"action":"key","key":"return","id":4}'))
-        self.assertFalse(risky('{"action":"key","key":"tab"}'))
+    def test_the_ordinary_work_of_a_task_goes_ahead(self) -> None:
+        for label in ("Submit", "Send", "Post", "Share", "Confirm", "Create specialist", "Install",
+                      "Sign Out", "Quit Calculator", "Undo Delete", "Keep", "Format",
+                      "Forgot password?", "7", ""):
+            with self.subTest(label=label):
+                self.assertIsNone(self.click("AXButton", label))
+        field, area = ("AXTextField", "Name"), ("AXTextArea", "Body")
+        for key in ("return", "enter", "space", "tab", "delete"):
+            for spec in (field, area):
+                action = {"action": "key", "key": key, "id": 1, "modifiers": []}
+                self.assertIsNone(self.verdict(action, spec), (key, spec))
+        for key, modifiers in (("return", []), ("w", ["cmd"]), ("q", ["cmd"]), ("s", ["cmd"])):
+            action = {"action": "key", "key": key, "modifiers": modifiers}
+            self.assertIsNone(self.verdict(action, ("AXButton", "Submit")))
+        for text in ("delete everything", "How do I read a .env file?", "https://example.com/a"):
+            self.assertIsNone(self.verdict({"action": "type", "id": 1, "text": text}, field))
 
-    def test_return_in_a_browsers_address_bar_opens_a_page(self) -> None:
-        bar = ("AXTextField", "smart search field")
-        key = {"action": "key", "key": "return", "id": 1, "modifiers": []}
-        self.assertFalse(agent.is_risky(key, controls(bar)))
-        # A page that copies the name, or a field that only resembles it, is asked about.
-        self.assertTrue(agent.is_risky(key, controls(bar, bar)))
-        self.assertTrue(agent.is_risky(key, controls(("AXTextField", "Address"))))
-        self.assertTrue(agent.is_risky(dict(key, modifiers=["cmd"]), controls(bar)))
+    def test_destroying_something_is_refused(self) -> None:
+        for label in ("Delete All", "Move to Trash", "Erase Disk", "Don\u2019t Save", "Discard",
+                      "Empty Trash\u2026", "Remove Account", "Clear History\u2026"):
+            with self.subTest(label=label):
+                self.assertEqual(self.click("AXButton", label), guard.REFUSE)
+        self.assertEqual(self.click("AXLink", "Delete"), guard.REFUSE)
+        self.assertIsNone(self.click("AXLink", "Why I removed every smart lock from my house"))
+        gone = {"action": "key", "key": "delete", "modifiers": ["cmd"]}
+        self.assertEqual(self.verdict(gone, ("AXRow", "")), guard.REFUSE)
+        # Return presses the button with the focus, and nothing says which that is.
+        press = {"action": "key", "key": "return", "modifiers": []}
+        self.assertEqual(self.verdict(press, ("AXButton", "Delete"), ("AXButton", "Cancel")),
+                         guard.REFUSE)
+        self.assertEqual(self.verdict(dict(press, id=1),
+                                      ("AXTextField", "Type the name to delete it")), guard.REFUSE)
 
-    def test_a_risky_action_needs_someone_to_say_yes(self) -> None:
+    def test_secrets_are_refused_and_pictures_are_asked_about(self) -> None:
+        for name in (".env", ".env.production", "id_rsa", "passwords.txt", "AWS credentials.csv",
+                     "server.pem", "Vault.kdbx", "Show password", "Copy API key"):
+            with self.subTest(name=name):
+                self.assertEqual(self.click("AXButton", name), guard.REFUSE)
+        for name in (".env.example", "Talk.key", "environment", "Password", "notes.txt"):
+            self.assertIsNone(self.click("AXButton", name), name)
+        self.assertEqual(self.click("AXStaticText", "holiday.jpg"), guard.ASK)
+        for text, kind in (("~/.ssh/id_rsa", guard.REFUSE), ("/tmp/.env", guard.REFUSE),
+                           ("file:///tmp/a b.png", guard.ASK),
+                           ("https://x.test/a.png?w=1", guard.ASK)):
+            action = {"action": "type", "id": 1, "text": text}
+            self.assertEqual(self.verdict(action, ("AXTextField", "Go to")), kind, text)
+
+    def test_windows_are_judged_by_app_and_title(self) -> None:
+        for app, title, kind in (
+            ("TextEdit", ".env", guard.REFUSE),
+            ("TextEdit", "secrets.json \u2014 Edited", guard.REFUSE),
+            ("Keychain Access", "", guard.REFUSE), ("Preview", "cat.png", guard.ASK),
+            ("Photos", "Library", guard.ASK), ("TextEdit", "Untitled", None),
+            ("Safari", "How to keep secrets.json out of git - Stack Overflow", None),
+        ):
+            with self.subTest(app=app, title=title):
+                found = guard.judge_window(app, title)
+                self.assertEqual(found.kind if found else None, kind)
+
+    def test_changing_a_setting_is_asked_about_and_finding_it_is_not(self) -> None:
+        app = "System Settings"
+        for role, label in (("AXCheckBox", "Wi-Fi"), ("AXButton", "Forget This Network"),
+                            ("AXRadioButton", "Dark")):
+            self.assertEqual(self.click(role, label, app), guard.ASK, label)
+            self.assertIsNone(self.click(role, label, "Manifold"), label)
+        for role, label in (("AXMenuButton", "Go Back"), ("AXButton", "Details\u2026"),
+                            ("AXPopUpButton", "Appearance")):
+            self.assertIsNone(self.click(role, label, app), label)
+        search = {"action": "type", "id": 1, "text": "wifi"}
+        self.assertIsNone(self.verdict(search, ("AXSearchField", "Search"), app=app))
+        self.assertEqual(self.verdict(search, ("AXTextField", "Name"), app=app), guard.ASK)
+        self.assertEqual(self.click("AXMenuItem", "Restart\u2026"), guard.ASK)
+        # The sidebar is buttons too. They are told apart by being in a list.
+        sidebar = agent.read_screen({"structuredContent": {"elements": [
+            {"role": "AXOutline", "element_index": 0, "element_token": "s:0"},
+            {"role": "AXRow", "element_index": 1, "parent_index": 0, "element_token": "s:1"},
+            {"role": "AXButton", "label": "Wi-Fi", "element_index": 2, "parent_index": 1,
+             "element_token": "s:2"}]}})
+        self.assertIsNone(guard.judge({"action": "click", "id": 3}, sidebar, app))
+
+    def test_a_command_in_a_terminal_is_judged_as_a_command(self) -> None:
+        for text, kind in (("rm -rf build", guard.REFUSE), ("cat ~/.ssh/id_rsa", guard.REFUSE),
+                           ("git push --force", guard.REFUSE), ("sudo ls", guard.ASK),
+                           ("defaults write com.apple.dock autohide 1", guard.ASK),
+                           ("open cat.png", guard.ASK), ("git status", None), ("ls -la", None)):
+            action = {"action": "type", "id": 1, "text": text}
+            found = self.verdict(action, ("AXTextArea", "shell"), app="Terminal")
+            self.assertEqual(found, kind, text)
+
+    def test_a_window_is_judged_before_anything_of_it_is_shown(self) -> None:
+        class Page:
+            def __init__(self, title: str):
+                self.title = title
+
+            def call(self, tool: str, _arguments: Dict[str, Any]) -> Dict[str, Any]:
+                if tool == "list_windows":
+                    return {"structuredContent": {"windows": [
+                        {"window_id": 9, "app_name": "TextEdit", "title": self.title, "layer": 0}]}}
+                return {"structuredContent": {"window_title": self.title, "elements": [
+                    {"role": "AXTextArea", "value": "KEY=hunter2", "element_token": "s:0"}]}}
+
+        yes, no = (lambda _words: True), (lambda _words: False)
+        for title, confirm, status in ((".env", yes, "blocked"), (".env", None, "blocked"),
+                                       ("a.png", None, "needs_approval"), ("a.png", no, "stopped"),
+                                       ("a.png", yes, "done"), ("notes", None, "done")):
+            with self.subTest(title=title, status=status):
+                model = Scripted('{"action":"done"}')
+                asked: List[str] = []
+                answer = confirm and (lambda words, say=confirm: asked.append(words) or say(words))
+                outcome = agent.Agent(Page(title), model, TARGET, "t", "s",  # type: ignore
+                                      confirm=answer).run()
+                self.assertEqual(outcome["status"], status)
+                self.assertEqual(["it would open a picture" in words for words in asked],
+                                 [True] if title == "a.png" and confirm else [])
+                self.assertEqual("hunter2" in json.dumps(outcome), status == "done")
+
+    def test_submitting_a_form_needs_no_one_and_asking_for_every_step_still_works(self) -> None:
         click_submit = '{"action":"click","id":3}'
         for options, status, sent in (
-            ({}, "needs_approval", False),
-            ({"confirm": lambda _words: False}, "stopped", False),
-            ({"confirm": lambda _words: True}, "done", True),
-            ({"allow_risky": True}, "done", True),
+            ({}, "done", True),
+            ({"confirm_all": True}, "needs_approval", False),
+            ({"confirm_all": True, "confirm": lambda _words: False}, "stopped", False),
+            ({"confirm_all": True, "confirm": lambda _words: True}, "done", True),
         ):
             with self.subTest(options=options):
                 form = FakeForm()
@@ -940,7 +1142,7 @@ class Vision(unittest.TestCase):
             agent.tool_call(action, seen, TARGET, {"session": "s"}),
             ("click", {"session": "s", "pid": 7, "window_id": 9, "x": 120.0, "y": 44.5}),
         )
-        self.assertTrue(agent.is_risky(action, seen))
+        self.assertEqual(guard.judge(action, seen).kind, guard.ASK)  # type: ignore
         for reply in ('{"action":"click_at","x":1001,"y":10}', '{"action":"click_at","x":-1,"y":1}',
                       '{"action":"click_at","x":"12","y":1}', '{"action":"click_at","x":5}'):
             with self.subTest(reply=reply), self.assertRaises(agent.ActionError):
